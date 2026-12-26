@@ -1,0 +1,369 @@
+package com.Jayden.personal_finance_tracking_be.finance;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.matchesPattern;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.Jayden.personal_finance_tracking_be.auth.repository.RefreshTokenRepository;
+import com.Jayden.personal_finance_tracking_be.category.repository.CategoryRepository;
+import com.Jayden.personal_finance_tracking_be.expense.repository.ExpenseRepository;
+import com.Jayden.personal_finance_tracking_be.group.repository.FinanceGroupRepository;
+import com.Jayden.personal_finance_tracking_be.group.repository.GroupExpenseSplitRepository;
+import com.Jayden.personal_finance_tracking_be.group.repository.GroupMemberRepository;
+import com.Jayden.personal_finance_tracking_be.paymentmethod.repository.PaymentMethodRepository;
+import com.Jayden.personal_finance_tracking_be.revenue.repository.MonthlyRevenueRepository;
+import com.Jayden.personal_finance_tracking_be.user.repository.UserRepository;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class TravelGroupAndExchangeIntegrationTest {
+
+    @Autowired private MockMvc mockMvc;
+    @Autowired private ObjectMapper objectMapper;
+    @Autowired private GroupExpenseSplitRepository splitRepository;
+    @Autowired private ExpenseRepository expenseRepository;
+    @Autowired private GroupMemberRepository groupMemberRepository;
+    @Autowired private FinanceGroupRepository financeGroupRepository;
+    @Autowired private MonthlyRevenueRepository monthlyRevenueRepository;
+    @Autowired private CategoryRepository categoryRepository;
+    @Autowired private PaymentMethodRepository paymentMethodRepository;
+    @Autowired private RefreshTokenRepository refreshTokenRepository;
+    @Autowired private UserRepository userRepository;
+
+    @BeforeEach
+    void cleanDatabase() {
+        splitRepository.deleteAll();
+        expenseRepository.deleteAll();
+        groupMemberRepository.deleteAll();
+        financeGroupRepository.deleteAll();
+        monthlyRevenueRepository.deleteAll();
+        refreshTokenRepository.deleteAll();
+        userRepository.deleteAll();
+    }
+
+    @Test
+    void exchange_ratesAndConversionsIncludingCrossRates() throws Exception {
+        JsonNode auth = registerUser("fx@example.com", "Jayden", "MYR");
+        String token = auth.get("accessToken").asString();
+
+        mockMvc.perform(get("/api/v1/exchange/rates?base=MYR")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.base").value("MYR"))
+                .andExpect(jsonPath("$.rates.MYR").value(1.0))
+                .andExpect(jsonPath("$.rates.SGD", notNullValue()))
+                .andExpect(jsonPath("$.rates.USD", notNullValue()))
+                .andExpect(jsonPath("$.updatedAt", notNullValue()));
+
+        // Direct conversion SGD -> MYR (50 * 3.30 = 165.00)
+        mockMvc.perform(get("/api/v1/exchange/convert?from=SGD&to=MYR&amount=50")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.from").value("SGD"))
+                .andExpect(jsonPath("$.to").value("MYR"))
+                .andExpect(jsonPath("$.amount").value(50.00))
+                .andExpect(jsonPath("$.rate").value(3.3))
+                .andExpect(jsonPath("$.convertedAmount").value(165.00));
+
+        // Cross-rate triangulation SGD -> USD via MYR pivot
+        mockMvc.perform(get("/api/v1/exchange/convert?from=SGD&to=USD&amount=100")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.convertedAmount").value(74.16));
+
+        // Unknown currency returns 404; negative amount returns 400
+        mockMvc.perform(get("/api/v1/exchange/convert?from=ZZZ&to=MYR&amount=10")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/v1/exchange/convert?from=SGD&to=MYR&amount=-5")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void sharedGroup_inviteCodeAccessControlDualCurrencySummaryAndSettlements() throws Exception {
+        JsonNode owner = registerUser("owner@example.com", "Jayden", "MYR");
+        JsonNode member = registerUser("member@example.com", "Darren", "MYR");
+        JsonNode outsider = registerUser("outsider@example.com", "Outsider", "MYR");
+
+        String ownerToken = owner.get("accessToken").asString();
+        String memberToken = member.get("accessToken").asString();
+        String outsiderToken = outsider.get("accessToken").asString();
+        String ownerId = owner.get("user").get("id").asString();
+        String memberId = member.get("user").get("id").asString();
+
+        String fnbId = findSystemCategoryId("Food & Beverage");
+        String transportId = findSystemCategoryId("Transport");
+        String cardId = findSystemPaymentMethodId("Credit Card");
+        String cashId = findSystemPaymentMethodId("Cash");
+
+        // Owner creates a SHARED group in SGD with starting budget 1000.00
+        MvcResult createRes = mockMvc.perform(post("/api/v1/groups")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Singapore Trip 2026",
+                                "description", "Long weekend food & sightseeing",
+                                "mode", "SHARED",
+                                "currency", "sgd",
+                                "budgetAmount", 1000.00,
+                                "startDate", "2026-12-24",
+                                "endDate", "2026-12-27"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.mode").value("SHARED"))
+                .andExpect(jsonPath("$.currency").value("SGD"))
+                .andExpect(jsonPath("$.inviteCode", matchesPattern("^\\d{6}$")))
+                .andExpect(jsonPath("$.remainingAmount").value(1000.00))
+                .andExpect(jsonPath("$.memberCount").value(1))
+                .andReturn();
+
+        JsonNode groupJson = objectMapper.readTree(createRes.getResponse().getContentAsString());
+        String groupId = groupJson.get("id").asString();
+        String inviteCode = groupJson.get("inviteCode").asString();
+
+        // Member joins by invitation number
+        mockMvc.perform(post("/api/v1/groups/join")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("inviteCode", inviteCode))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(groupId))
+                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.memberCount").value(2));
+
+        // Duplicate join returns 409
+        mockMvc.perform(post("/api/v1/groups/join")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("inviteCode", inviteCode))))
+                .andExpect(status().isConflict());
+
+        // Outsider cannot view group, summary, members, or expenses (403)
+        mockMvc.perform(get("/api/v1/groups/" + groupId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + outsiderToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/groups/" + groupId + "/summary")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + outsiderToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/expenses?groupId=" + groupId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + outsiderToken))
+                .andExpect(status().isForbidden());
+
+        // Regular member cannot perform owner-only actions (403)
+        mockMvc.perform(patch("/api/v1/groups/" + groupId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("name", "Hijacked"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/groups/" + groupId + "/regenerate-invite-code")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken))
+                .andExpect(status().isForbidden());
+
+        // Owner regenerates invite code; old code stops working
+        MvcResult regenRes = mockMvc.perform(post("/api/v1/groups/" + groupId + "/regenerate-invite-code")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.inviteCode", not(inviteCode)))
+                .andReturn();
+        String newInviteCode = objectMapper.readTree(regenRes.getResponse().getContentAsString())
+                .get("inviteCode").asString();
+        assertThat(newInviteCode).matches("^\\d{6}$");
+
+        mockMvc.perform(post("/api/v1/groups/join")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + outsiderToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("inviteCode", inviteCode))))
+                .andExpect(status().isNotFound());
+
+        // Owner records SGD 25.00 expense (explicit rate 3.30 -> MYR 82.50, equal split default)
+        mockMvc.perform(post("/api/v1/expenses")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "usageMode", "GROUP",
+                                "groupId", groupId,
+                                "categoryId", fnbId,
+                                "paymentMethodId", cardId,
+                                "amount", 25.00,
+                                "currency", "SGD",
+                                "exchangeRate", 3.30,
+                                "expenseDate", "2026-12-24",
+                                "note", "Dinner at Marina Bay"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.baseCurrency").value("MYR"))
+                .andExpect(jsonPath("$.baseAmount").value(82.50))
+                .andExpect(jsonPath("$.groupCurrency").value("SGD"))
+                .andExpect(jsonPath("$.groupAmount").value(25.00));
+
+        // Member records SGD 75.00 expense with explicit custom splits (auto-resolves 3.30 -> MYR 247.50)
+        MvcResult splitExpenseRes = mockMvc.perform(post("/api/v1/expenses")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "usageMode", "GROUP",
+                                "groupId", groupId,
+                                "categoryId", transportId,
+                                "paymentMethodId", cashId,
+                                "amount", 75.00,
+                                "currency", "SGD",
+                                "expenseDate", "2026-12-25",
+                                "note", "Airport taxi & train passes",
+                                "splits", List.of(
+                                        Map.of("userId", ownerId, "shareAmount", 50.00),
+                                        Map.of("userId", memberId, "shareAmount", 25.00)
+                                )
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.baseAmount").value(247.50))
+                .andExpect(jsonPath("$.groupAmount").value(75.00))
+                .andExpect(jsonPath("$.splits", hasSize(2)))
+                .andReturn();
+
+        JsonNode splitExpenseJson = objectMapper.readTree(splitExpenseRes.getResponse().getContentAsString());
+        String ownerSplitId = null;
+        for (JsonNode splitNode : splitExpenseJson.get("splits")) {
+            if (splitNode.get("userId").asString().equals(ownerId)) {
+                ownerSplitId = splitNode.get("id").asString();
+            }
+        }
+        assertThat(ownerSplitId).isNotNull();
+
+        // Live Group Summary in both SGD (group) and MYR (home)
+        mockMvc.perform(get("/api/v1/groups/" + groupId + "/summary")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currency").value("SGD"))
+                .andExpect(jsonPath("$.budgetAmount").value(1000.00))
+                .andExpect(jsonPath("$.totalSpent").value(100.00))
+                .andExpect(jsonPath("$.remainingAmount").value(900.00))
+                .andExpect(jsonPath("$.percentUsed").value(10.00))
+                .andExpect(jsonPath("$.isOverBudget").value(false))
+                .andExpect(jsonPath("$.homeCurrency").value("MYR"))
+                .andExpect(jsonPath("$.budgetAmountHomeCurrency").value(3300.00))
+                .andExpect(jsonPath("$.totalSpentHomeCurrency").value(330.00))
+                .andExpect(jsonPath("$.remainingAmountHomeCurrency").value(2970.00))
+                .andExpect(jsonPath("$.spendingByCategory", hasSize(2)))
+                .andExpect(jsonPath("$.spendingByCategory[0].categoryName").value("Transport"))
+                .andExpect(jsonPath("$.spendingByCategory[0].totalAmount").value(75.00))
+                .andExpect(jsonPath("$.spendingByCategory[1].categoryName").value("Food & Beverage"))
+                .andExpect(jsonPath("$.spendingByCategory[1].totalAmount").value(25.00));
+
+        // Settlements:
+        // Expense 1 (25.00 paid by owner, default equal split -> 12.50 each)
+        // Expense 2 (75.00 paid by member, explicit split -> owner 50.00, member 25.00)
+        // Totals: owner paid 25.00, share 62.50 -> net -37.50; member paid 75.00, share 37.50 -> net +37.50
+        // Transfer: owner -> member 37.50
+        mockMvc.perform(get("/api/v1/groups/" + groupId + "/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currency").value("SGD"))
+                .andExpect(jsonPath("$.totalGroupSpending").value(100.00))
+                .andExpect(jsonPath("$.transfers", hasSize(1)))
+                .andExpect(jsonPath("$.transfers[0].fromUserId").value(ownerId))
+                .andExpect(jsonPath("$.transfers[0].toUserId").value(memberId))
+                .andExpect(jsonPath("$.transfers[0].amount").value(37.50));
+
+        // Mark owner's 50.00 split on Expense 2 as settled -> now member owes owner 12.50 from Expense 1
+        mockMvc.perform(patch("/api/v1/groups/" + groupId + "/splits/" + ownerSplitId + "/settle")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("settled", true))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.isSettled").value(true))
+                .andExpect(jsonPath("$.settledAt", notNullValue()));
+
+        mockMvc.perform(get("/api/v1/groups/" + groupId + "/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transfers", hasSize(1)))
+                .andExpect(jsonPath("$.transfers[0].fromUserId").value(memberId))
+                .andExpect(jsonPath("$.transfers[0].toUserId").value(ownerId))
+                .andExpect(jsonPath("$.transfers[0].amount").value(12.50));
+
+        // List members (2), owner cannot leave (400), member leaves cleanly (204)
+        mockMvc.perform(get("/api/v1/groups/" + groupId + "/members")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)));
+
+        mockMvc.perform(delete("/api/v1/groups/" + groupId + "/members/" + ownerId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(delete("/api/v1/groups/" + groupId + "/members/" + memberId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken))
+                .andExpect(status().isNoContent());
+
+        // Archive and delete group
+        mockMvc.perform(delete("/api/v1/groups/" + groupId + "?archive=true")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/v1/groups")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        mockMvc.perform(get("/api/v1/groups?includeArchived=true")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].isArchived").value(true));
+    }
+
+    private JsonNode registerUser(String email, String displayName, String baseCurrency) throws Exception {
+        MvcResult res = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", email,
+                                "password", "password123",
+                                "displayName", displayName,
+                                "baseCurrency", baseCurrency
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString());
+    }
+
+    private String findSystemCategoryId(String name) {
+        return categoryRepository.findAll().stream()
+                .filter(c -> c.isSystem() && c.getName().equals(name))
+                .findFirst()
+                .orElseThrow()
+                .getId()
+                .toString();
+    }
+
+    private String findSystemPaymentMethodId(String name) {
+        return paymentMethodRepository.findAll().stream()
+                .filter(pm -> pm.isSystem() && pm.getName().equals(name))
+                .findFirst()
+                .orElseThrow()
+                .getId()
+                .toString();
+    }
+}

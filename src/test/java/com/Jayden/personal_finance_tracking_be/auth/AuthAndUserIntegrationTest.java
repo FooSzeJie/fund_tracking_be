@@ -13,7 +13,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.Jayden.personal_finance_tracking_be.auth.entity.RefreshToken;
 import com.Jayden.personal_finance_tracking_be.auth.repository.RefreshTokenRepository;
+import com.Jayden.personal_finance_tracking_be.category.repository.CategoryRepository;
 import com.Jayden.personal_finance_tracking_be.config.JwtProperties;
+import com.Jayden.personal_finance_tracking_be.expense.repository.ExpenseRepository;
+import com.Jayden.personal_finance_tracking_be.group.repository.FinanceGroupRepository;
+import com.Jayden.personal_finance_tracking_be.group.repository.GroupExpenseSplitRepository;
+import com.Jayden.personal_finance_tracking_be.group.repository.GroupMemberRepository;
+import com.Jayden.personal_finance_tracking_be.paymentmethod.repository.PaymentMethodRepository;
+import com.Jayden.personal_finance_tracking_be.revenue.repository.MonthlyRevenueRepository;
 import com.Jayden.personal_finance_tracking_be.security.JwtService;
 import com.Jayden.personal_finance_tracking_be.user.entity.User;
 import com.Jayden.personal_finance_tracking_be.user.repository.UserRepository;
@@ -54,6 +61,27 @@ class AuthAndUserIntegrationTest {
     private RefreshTokenRepository refreshTokenRepository;
 
     @Autowired
+    private GroupExpenseSplitRepository groupExpenseSplitRepository;
+
+    @Autowired
+    private ExpenseRepository expenseRepository;
+
+    @Autowired
+    private GroupMemberRepository groupMemberRepository;
+
+    @Autowired
+    private FinanceGroupRepository financeGroupRepository;
+
+    @Autowired
+    private MonthlyRevenueRepository monthlyRevenueRepository;
+
+    @Autowired
+    private CategoryRepository categoryRepository;
+
+    @Autowired
+    private PaymentMethodRepository paymentMethodRepository;
+
+    @Autowired
     private PasswordEncoder passwordEncoder;
 
     @Autowired
@@ -67,7 +95,14 @@ class AuthAndUserIntegrationTest {
 
     @BeforeEach
     void cleanDatabase() {
+        groupExpenseSplitRepository.deleteAll();
+        expenseRepository.deleteAll();
+        groupMemberRepository.deleteAll();
+        financeGroupRepository.deleteAll();
+        monthlyRevenueRepository.deleteAll();
         refreshTokenRepository.deleteAll();
+        categoryRepository.deleteAll(categoryRepository.findAll().stream().filter(c -> !c.isSystem()).toList());
+        paymentMethodRepository.deleteAll(paymentMethodRepository.findAll().stream().filter(pm -> !pm.isSystem()).toList());
         userRepository.deleteAll();
     }
 
