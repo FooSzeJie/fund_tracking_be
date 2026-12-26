@@ -14,8 +14,10 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @Slf4j
 @RestControllerAdvice
@@ -70,6 +72,24 @@ public class GlobalExceptionHandler {
                 "Request body is missing or contains invalid JSON or enum values",
                 request
         );
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ProblemDetail handleTypeMismatch(
+            MethodArgumentTypeMismatchException ex,
+            HttpServletRequest request
+    ) {
+        String detail = "Invalid value for parameter '" + ex.getName() + "'";
+        return buildProblem(HttpStatus.BAD_REQUEST, "Bad Request", detail, request);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ProblemDetail handleMissingParam(
+            MissingServletRequestParameterException ex,
+            HttpServletRequest request
+    ) {
+        String detail = "Required parameter '" + ex.getParameterName() + "' is missing";
+        return buildProblem(HttpStatus.BAD_REQUEST, "Bad Request", detail, request);
     }
 
     @ExceptionHandler(ApiException.class)
