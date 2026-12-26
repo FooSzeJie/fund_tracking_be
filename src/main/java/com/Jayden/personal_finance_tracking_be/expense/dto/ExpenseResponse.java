@@ -24,6 +24,7 @@ public record ExpenseResponse(
         String groupCurrency,
         BigDecimal groupAmount,
         LocalDate expenseDate,
+        String title,
         String note,
         List<GroupSplitResponse> splits,
         Instant createdAt,

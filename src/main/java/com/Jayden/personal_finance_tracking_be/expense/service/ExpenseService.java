@@ -194,6 +194,7 @@ public class ExpenseService {
                 .baseAmount(conversion.baseAmount())
                 .groupAmount(conversion.groupAmount())
                 .expenseDate(request.expenseDate())
+                .title(request.title())
                 .note(request.note())
                 .build();
 
@@ -260,6 +261,7 @@ public class ExpenseService {
         existing.setBaseAmount(conversion.baseAmount());
         existing.setGroupAmount(conversion.groupAmount());
         existing.setExpenseDate(request.expenseDate());
+        existing.setTitle(request.title());
         existing.setNote(request.note());
 
         Expense saved = expenseRepository.save(existing);

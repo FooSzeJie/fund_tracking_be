@@ -87,6 +87,9 @@ public class Expense {
     @Column(name = "expense_date", nullable = false)
     private LocalDate expenseDate;
 
+    @Column(name = "title", length = 120)
+    private String title;
+
     @Column(name = "note", length = 500)
     private String note;
 

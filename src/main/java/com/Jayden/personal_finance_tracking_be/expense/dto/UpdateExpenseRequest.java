@@ -39,6 +39,9 @@ public record UpdateExpenseRequest(
         @NotNull(message = "expenseDate is required")
         LocalDate expenseDate,
 
+        @Size(max = 120, message = "title must not exceed 120 characters")
+        String title,
+
         @Size(max = 500, message = "note must not exceed 500 characters")
         String note,
 
@@ -47,6 +50,7 @@ public record UpdateExpenseRequest(
 ) {
     public UpdateExpenseRequest {
         currency = currency == null ? null : (currency.trim().isEmpty() ? null : currency.trim());
+        title = title == null ? null : (title.trim().isEmpty() ? null : title.trim());
         note = note == null ? null : (note.trim().isEmpty() ? null : note.trim());
     }
 }

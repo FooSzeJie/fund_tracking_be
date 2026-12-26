@@ -52,6 +52,7 @@ public class ExpenseMapper {
                 groupCurrency,
                 groupAmount,
                 expense.getExpenseDate(),
+                expense.getTitle(),
                 expense.getNote(),
                 splitResponses,
                 expense.getCreatedAt(),
