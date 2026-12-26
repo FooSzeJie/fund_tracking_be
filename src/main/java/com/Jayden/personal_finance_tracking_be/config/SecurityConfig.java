@@ -91,9 +91,9 @@ public class SecurityConfig {
     @Bean
     public SecretKey jwtSecretKey(JwtProperties jwtProperties) {
         String secret = jwtProperties.secret();
-        if (secret == null || secret.isBlank()) {
+        if (secret == null || secret.isBlank() || (secret.startsWith("${") && secret.endsWith("}"))) {
             throw new IllegalStateException(
-                    "JWT signing secret is not configured. Set JWT_SECRET or app.security.jwt.secret in application-local.properties."
+                    "JWT signing secret is not configured. Set JWT_SECRET in .env.dev / .env.prod or OS environment variables."
             );
         }
         byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
