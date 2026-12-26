@@ -272,10 +272,13 @@ class DailyFinanceIntegrationTest {
                                 "amount", 18.50,
                                 "currency", "MYR",
                                 "expenseDate", "2026-12-24",
-                                "note", "Chicken rice & iced tea"
+                                "title", "Chicken rice & iced tea",
+                                "note", "Lunch near office"
                         ))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.baseAmount").value(18.50))
+                .andExpect(jsonPath("$.title").value("Chicken rice & iced tea"))
+                .andExpect(jsonPath("$.note").value("Lunch near office"))
                 .andExpect(jsonPath("$.groupId").doesNotExist())
                 .andReturn();
         String exp1Id = objectMapper.readTree(exp1Res.getResponse().getContentAsString()).get("id").asString();
@@ -365,7 +368,8 @@ class DailyFinanceIntegrationTest {
                 .andExpect(jsonPath("$.totalAmount").value(18.50))
                 .andExpect(jsonPath("$.expenses", hasSize(1)))
                 .andExpect(jsonPath("$.expenses[0].paymentMethodName").value("TNG"))
-                .andExpect(jsonPath("$.expenses[0].note").value("Chicken rice & iced tea"));
+                .andExpect(jsonPath("$.expenses[0].title").value("Chicken rice & iced tea"))
+                .andExpect(jsonPath("$.expenses[0].note").value("Lunch near office"));
 
         // Multi-month trends (2 months ending 2026-12: Nov uses default 5000, Dec uses override 5800)
         mockMvc.perform(get("/api/v1/reports/monthly-trends?months=2&endMonth=2026-12")
@@ -405,10 +409,12 @@ class DailyFinanceIntegrationTest {
                                 "amount", 22.00,
                                 "currency", "MYR",
                                 "expenseDate", "2026-12-24",
+                                "title", "Updated lunch",
                                 "note", "Updated meal"
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.amount").value(22.00))
+                .andExpect(jsonPath("$.title").value("Updated lunch"))
                 .andExpect(jsonPath("$.note").value("Updated meal"));
 
         mockMvc.perform(delete("/api/v1/expenses/" + exp1Id)
