@@ -20,6 +20,7 @@ public record MonthlyCategoryDetailResponse(
             String currency,
             BigDecimal baseAmount,
             String paymentMethodName,
+            String title,
             String note
     ) {
     }

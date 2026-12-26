@@ -16,6 +16,7 @@ public class ReportMapper {
                 expense.getCurrency(),
                 MoneyUtils.toDisplayScale(expense.getBaseAmount()),
                 expense.getPaymentMethod().getName(),
+                expense.getTitle(),
                 expense.getNote()
         );
     }
