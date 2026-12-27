@@ -1,0 +1,16 @@
+# Git & IDE metadata
+.git
+.gitignore
+.idea
+.vscode
+
+# Build output & local dev data (Docker builds fresh inside the container)
+target/
+data/
+
+# Local secret files — NEVER bake secrets into a Docker image!
+.env
+.env.*
+
+# Docs not needed at runtime
+*.md
