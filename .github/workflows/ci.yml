@@ -1,0 +1,249 @@
+name: CI & Deploy
+
+on:
+  pull_request:
+    branches: [deploy]
+  push:
+    branches: [deploy]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  verify_and_deploy:
+    name: Build, Test & Cloud Run Deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Ensure Maven wrapper is executable
+        run: chmod +x mvnw
+
+      - name: Compile
+        id: compile
+        run: ./mvnw clean test-compile -B
+
+      - name: Run Tests
+        id: test
+        run: ./mvnw test -B
+
+      - name: Verify Docker Build
+        id: docker
+        if: github.event_name == 'pull_request'
+        run: docker build -t fund-tracking-be:ci .
+
+      - name: Validate Cloud Run Configuration
+        id: gcp_config
+        if: github.event_name == 'push' && github.ref == 'refs/heads/deploy'
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION }}
+          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+          WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          WIF_SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          SA_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: |
+          missing=()
+          [ -z "$GCP_PROJECT_ID" ] && missing+=("vars.GCP_PROJECT_ID")
+          [ -z "$GCP_REGION" ] && missing+=("vars.GCP_REGION")
+          [ -z "$CLOUD_RUN_SERVICE" ] && missing+=("vars.CLOUD_RUN_SERVICE")
+
+          if [ -n "$WIF_PROVIDER" ] && [ -n "$WIF_SA" ]; then
+            echo "auth_mode=wif" >> "$GITHUB_OUTPUT"
+          elif [ -n "$SA_KEY" ]; then
+            echo "auth_mode=sa_key" >> "$GITHUB_OUTPUT"
+          else
+            missing+=("secrets.GCP_SA_KEY (or secrets.GCP_WORKLOAD_IDENTITY_PROVIDER + secrets.GCP_SERVICE_ACCOUNT)")
+          fi
+
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing GitHub Actions configuration: ${missing[*]}"
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud (Workload Identity)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/deploy' && steps.gcp_config.outputs.auth_mode == 'wif'
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Authenticate to Google Cloud (Service Account Key)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/deploy' && steps.gcp_config.outputs.auth_mode == 'sa_key'
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Deploy to Cloud Run
+        id: deploy
+        if: github.event_name == 'push' && github.ref == 'refs/heads/deploy'
+        uses: google-github-actions/deploy-cloudrun@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          service: ${{ vars.CLOUD_RUN_SERVICE }}
+          region: ${{ vars.GCP_REGION }}
+          source: ./
+
+      - name: Verify Live Health Endpoint
+        id: health
+        if: github.event_name == 'push' && github.ref == 'refs/heads/deploy'
+        env:
+          DEPLOYED_URL: ${{ steps.deploy.outputs.url }}
+          CONFIGURED_LIVE_URL: ${{ vars.LIVE_URL || 'https://fund-tracking-be.cloud.run' }}
+        run: |
+          TARGET_URL="${DEPLOYED_URL:-$CONFIGURED_LIVE_URL}"
+          TARGET_URL="${TARGET_URL%/}"
+          if [ -z "$TARGET_URL" ]; then
+            echo "No Cloud Run URL returned; skipping health check."
+            exit 0
+          fi
+          echo "Checking health at $TARGET_URL/actuator/health"
+          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "$TARGET_URL/actuator/health"
+          echo ""
+
+      - name: Notify Discord
+        if: always()
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          JOB_STATUS: ${{ job.status }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+          ACTOR: ${{ github.actor }}
+          REF_NAME: ${{ github.ref_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          COMPILE_OUTCOME: ${{ steps.compile.outcome }}
+          TEST_OUTCOME: ${{ steps.test.outcome }}
+          DOCKER_OUTCOME: ${{ steps.docker.outcome }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+          HEALTH_OUTCOME: ${{ steps.health.outcome }}
+          LIVE_URL: ${{ vars.LIVE_URL || steps.deploy.outputs.url || 'https://fund-tracking-be.cloud.run' }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL secret is not set; skipping notification."
+            exit 0
+          fi
+
+          step_icon() {
+            case "$1" in
+              success) echo "✅" ;;
+              failure) echo "❌" ;;
+              skipped) echo "⏭️" ;;
+              *)       echo "⚪" ;;
+            esac
+          }
+
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          RUN_URL="$SERVER_URL/$REPO/actions/runs/$RUN_ID"
+          COMMIT_URL="$SERVER_URL/$REPO/commit/$COMMIT_SHA"
+          ACTOR_URL="$SERVER_URL/$ACTOR"
+          AVATAR_URL="https://github.com/$ACTOR.png"
+          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          CLEAN_LIVE_URL="${LIVE_URL%/}"
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            ENV_LABEL="Pull Request (#$PR_NUMBER)"
+            BRANCH_DISPLAY="\`$HEAD_REF\` → \`$BASE_REF\`"
+            SUMMARY="$PR_TITLE"
+            LINKS="[View Logs]($RUN_URL)  •  [View PR #$PR_NUMBER]($PR_URL)"
+            if [ -n "$CLEAN_LIVE_URL" ]; then
+              LINKS="$LINKS  •  [Live Health]($CLEAN_LIVE_URL/actuator/health)"
+            fi
+            CHECKS="$(step_icon "$COMPILE_OUTCOME") Compile   $(step_icon "$TEST_OUTCOME") Tests   $(step_icon "$DOCKER_OUTCOME") Docker Build"
+            if [ "$JOB_STATUS" = "success" ]; then
+              TITLE="🔍 PR #$PR_NUMBER Ready to Merge"
+              COLOR=3900150
+            else
+              TITLE="❌ PR #$PR_NUMBER Checks Failed"
+              COLOR=15680580
+            fi
+          else
+            ENV_LABEL="Production (Cloud Run)"
+            BRANCH_DISPLAY="\`$REF_NAME\`"
+            SUMMARY=$(printf '%s' "$COMMIT_MSG" | head -n 1)
+            LINKS="[View Logs]($RUN_URL)"
+            if [ -n "$CLEAN_LIVE_URL" ]; then
+              LINKS="$LINKS  •  [Live Health]($CLEAN_LIVE_URL/actuator/health)"
+            fi
+            CHECKS="$(step_icon "$COMPILE_OUTCOME") Compile   $(step_icon "$TEST_OUTCOME") Tests   $(step_icon "$DEPLOY_OUTCOME") Cloud Run Deploy   $(step_icon "$HEALTH_OUTCOME") Health Check"
+            if [ "$JOB_STATUS" = "success" ]; then
+              TITLE="🚀 Cloud Run Deploy Verified"
+              COLOR=1096065
+            else
+              TITLE="🚨 Cloud Run Deploy Failed"
+              COLOR=15680580
+            fi
+          fi
+
+          if [ -z "$SUMMARY" ]; then
+            SUMMARY=$(git log -1 --pretty=%s 2>/dev/null || echo "No commit message")
+          fi
+          if [ ${#SUMMARY} -gt 120 ]; then
+            SUMMARY="${SUMMARY:0:117}..."
+          fi
+
+          CHANGE_VALUE="[\`$SHORT_SHA\`]($COMMIT_URL) — $SUMMARY"
+
+          PAYLOAD=$(jq -n \
+            --arg repo "$REPO" \
+            --arg repo_url "$SERVER_URL/$REPO" \
+            --arg avatar "$AVATAR_URL" \
+            --arg title "$TITLE" \
+            --arg run_url "$RUN_URL" \
+            --argjson color "$COLOR" \
+            --arg env_label "$ENV_LABEL" \
+            --arg branch "$BRANCH_DISPLAY" \
+            --arg actor "[$ACTOR]($ACTOR_URL)" \
+            --arg checks "$CHECKS" \
+            --arg change "$CHANGE_VALUE" \
+            --arg links "$LINKS" \
+            --arg footer "GitHub Actions • Run #$RUN_NUMBER • $REPO" \
+            --arg timestamp "$TIMESTAMP" \
+            '{
+              username: "Deployment Bot",
+              embeds: [{
+                author: {
+                  name: $repo,
+                  url: $repo_url,
+                  icon_url: $avatar
+                },
+                title: $title,
+                url: $run_url,
+                color: $color,
+                fields: [
+                  { name: "Environment", value: $env_label, inline: true },
+                  { name: "Branch", value: $branch, inline: true },
+                  { name: "Triggered By", value: $actor, inline: true },
+                  { name: "Checks", value: $checks, inline: false },
+                  { name: "Change", value: $change, inline: false },
+                  { name: "Quick Links", value: $links, inline: false }
+                ],
+                footer: { text: $footer },
+                timestamp: $timestamp
+              }]
+            }')
+
+          curl -fsS -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL"
