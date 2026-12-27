@@ -1,11 +1,16 @@
 package com.Jayden.personal_finance_tracking_be.auth.controller;
 
 import com.Jayden.personal_finance_tracking_be.auth.dto.AuthResponse;
+import com.Jayden.personal_finance_tracking_be.auth.dto.ForgotPasswordRequest;
+import com.Jayden.personal_finance_tracking_be.auth.dto.ForgotPasswordResponse;
 import com.Jayden.personal_finance_tracking_be.auth.dto.LoginRequest;
 import com.Jayden.personal_finance_tracking_be.auth.dto.LogoutRequest;
 import com.Jayden.personal_finance_tracking_be.auth.dto.RefreshTokenRequest;
 import com.Jayden.personal_finance_tracking_be.auth.dto.RegisterRequest;
+import com.Jayden.personal_finance_tracking_be.auth.dto.ResetPasswordRequest;
+import com.Jayden.personal_finance_tracking_be.auth.dto.ResetPasswordResponse;
 import com.Jayden.personal_finance_tracking_be.auth.service.AuthService;
+import com.Jayden.personal_finance_tracking_be.auth.service.PasswordResetService;
 import com.Jayden.personal_finance_tracking_be.security.SecurityUtils;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final PasswordResetService passwordResetService;
 
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
@@ -42,5 +48,19 @@ public class AuthController {
     public ResponseEntity<Void> logout(@RequestBody(required = false) LogoutRequest request) {
         authService.logout(SecurityUtils.currentUserId(), request);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/forgot-password")
+    public ResponseEntity<ForgotPasswordResponse> forgotPassword(
+            @Valid @RequestBody ForgotPasswordRequest request
+    ) {
+        return ResponseEntity.ok(passwordResetService.requestPasswordReset(request));
+    }
+
+    @PostMapping("/reset-password")
+    public ResponseEntity<ResetPasswordResponse> resetPassword(
+            @Valid @RequestBody ResetPasswordRequest request
+    ) {
+        return ResponseEntity.ok(passwordResetService.resetPassword(request));
     }
 }
