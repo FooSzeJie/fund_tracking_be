@@ -44,7 +44,9 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
         JwtProperties.class,
         CorsProperties.class,
         ApiKeyProperties.class,
-        AdminBootstrapProperties.class
+        AdminBootstrapProperties.class,
+        MailProperties.class,
+        PasswordResetProperties.class
 })
 public class SecurityConfig {
 
@@ -77,6 +79,8 @@ public class SecurityConfig {
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/refresh",
+                                "/api/v1/auth/forgot-password",
+                                "/api/v1/auth/reset-password",
                                 "/api/v1/admin/auth/login",
                                 "/api/v1/admin/auth/refresh"
                         ).permitAll()
