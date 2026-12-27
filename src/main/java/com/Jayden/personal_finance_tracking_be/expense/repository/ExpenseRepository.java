@@ -25,6 +25,10 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID>, JpaSpec
     Page<Expense> findAll(Specification<Expense> spec, Pageable pageable);
 
     @EntityGraph(attributePaths = {"category", "paymentMethod", "group", "user"})
+    @Query("SELECT e FROM Expense e")
+    List<Expense> findAllWithDetails();
+
+    @EntityGraph(attributePaths = {"category", "paymentMethod", "group", "user"})
     Optional<Expense> findWithDetailsById(UUID id);
 
     boolean existsByCategoryId(UUID categoryId);

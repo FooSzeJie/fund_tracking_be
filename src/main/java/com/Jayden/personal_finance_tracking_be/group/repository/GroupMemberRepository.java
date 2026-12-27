@@ -28,6 +28,10 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, UUID> 
             @Param("includeArchived") boolean includeArchived
     );
 
+    @EntityGraph(attributePaths = {"group", "user"})
+    @Query("SELECT gm FROM GroupMember gm")
+    List<GroupMember> findAllWithGroupAndUser();
+
     @EntityGraph(attributePaths = {"user"})
     List<GroupMember> findByGroupIdOrderByJoinedAtAsc(UUID groupId);
 
