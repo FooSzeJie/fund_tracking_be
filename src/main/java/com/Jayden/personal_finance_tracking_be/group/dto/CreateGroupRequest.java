@@ -25,7 +25,6 @@ public record CreateGroupRequest(
         @Pattern(regexp = "^[A-Za-z]{3}$", message = "currency must be a 3-letter ISO-4217 code")
         String currency,
 
-        @NotNull(message = "budgetAmount is required")
         @DecimalMin(value = "0.00", message = "budgetAmount must be greater than or equal to 0")
         @Digits(integer = 15, fraction = 4, message = "budgetAmount has invalid precision")
         BigDecimal budgetAmount,
@@ -38,5 +37,6 @@ public record CreateGroupRequest(
         name = name == null ? null : name.trim();
         description = description == null ? null : (description.trim().isEmpty() ? null : description.trim());
         currency = currency == null ? null : currency.trim();
+        budgetAmount = budgetAmount == null ? BigDecimal.ZERO : budgetAmount;
     }
 }

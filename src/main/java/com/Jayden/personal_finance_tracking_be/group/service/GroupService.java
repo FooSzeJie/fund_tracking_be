@@ -303,16 +303,12 @@ public class GroupService {
         BigDecimal budgetDisplay = MoneyUtils.toDisplayScale(group.getBudgetAmount());
         BigDecimal spentDisplay = MoneyUtils.toDisplayScale(totalSpent);
         BigDecimal remainingDisplay = budgetDisplay.subtract(spentDisplay);
-        boolean isOverBudget = spentDisplay.compareTo(budgetDisplay) > 0;
+        boolean hasBudget = budgetDisplay.compareTo(BigDecimal.ZERO) > 0;
+        boolean isOverBudget = hasBudget && spentDisplay.compareTo(budgetDisplay) > 0;
 
-        BigDecimal percentUsed;
-        if (budgetDisplay.compareTo(BigDecimal.ZERO) > 0) {
-            percentUsed = MoneyUtils.percentage(spentDisplay, budgetDisplay);
-        } else {
-            percentUsed = spentDisplay.compareTo(BigDecimal.ZERO) > 0
-                    ? MoneyUtils.toDisplayScale(MoneyUtils.HUNDRED)
-                    : MoneyUtils.toDisplayScale(BigDecimal.ZERO);
-        }
+        BigDecimal percentUsed = hasBudget
+                ? MoneyUtils.percentage(spentDisplay, budgetDisplay)
+                : MoneyUtils.toDisplayScale(BigDecimal.ZERO);
 
         BigDecimal budgetHomeDisplay = MoneyUtils.toDisplayScale(group.getBudgetAmount().multiply(groupToHomeRate));
         BigDecimal spentHomeDisplay = MoneyUtils.toDisplayScale(totalSpentHome);

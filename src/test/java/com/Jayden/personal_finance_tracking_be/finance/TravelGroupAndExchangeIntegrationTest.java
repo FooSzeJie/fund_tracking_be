@@ -345,6 +345,56 @@ class TravelGroupAndExchangeIntegrationTest {
                 .andExpect(jsonPath("$[0].isArchived").value(true));
     }
 
+    @Test
+    void group_zeroOrOmittedBudgetTracksOpenSpendingWithoutOverBudgetFlag() throws Exception {
+        JsonNode owner = registerUser("nobudget@example.com", "Jayden", "MYR");
+        String token = owner.get("accessToken").asString();
+        String fnbId = findSystemCategoryId("Food & Beverage");
+        String cashId = findSystemPaymentMethodId("Cash");
+
+        // Create group with omitted budgetAmount (defaults to 0)
+        MvcResult createRes = mockMvc.perform(post("/api/v1/groups")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Open Singapore Trip",
+                                "mode", "PERSONAL",
+                                "currency", "SGD"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.budgetAmount").value(0.00))
+                .andExpect(jsonPath("$.totalSpent").value(0.00))
+                .andReturn();
+
+        String groupId = objectMapper.readTree(createRes.getResponse().getContentAsString())
+                .get("id").asString();
+
+        // Log a group expense under this no-budget group
+        mockMvc.perform(post("/api/v1/expenses")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "usageMode", "GROUP",
+                                "groupId", groupId,
+                                "categoryId", fnbId,
+                                "paymentMethodId", cashId,
+                                "amount", 120.00,
+                                "currency", "SGD",
+                                "exchangeRate", 3.30,
+                                "expenseDate", "2026-12-28",
+                                "title", "Chilli crab"
+                        ))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/v1/groups/" + groupId + "/summary")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.budgetAmount").value(0.00))
+                .andExpect(jsonPath("$.totalSpent").value(120.00))
+                .andExpect(jsonPath("$.isOverBudget").value(false))
+                .andExpect(jsonPath("$.percentUsed").value(0.00));
+    }
+
     private JsonNode registerUser(String email, String displayName, String baseCurrency) throws Exception {
         MvcResult res = mockMvc.perform(post("/api/v1/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
