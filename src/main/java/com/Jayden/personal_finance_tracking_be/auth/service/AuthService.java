@@ -120,6 +120,11 @@ public class AuthService {
             throw new UnauthorizedException("Refresh token has already been used or revoked");
         }
 
+        if (!user.isActive()) {
+            refreshTokenRepository.revokeAllActiveByUserId(user.getId(), now);
+            throw new UnauthorizedException("Account is inactive");
+        }
+
         if (storedToken.isExpired(now)) {
             storedToken.setRevokedAt(now);
             refreshTokenRepository.save(storedToken);

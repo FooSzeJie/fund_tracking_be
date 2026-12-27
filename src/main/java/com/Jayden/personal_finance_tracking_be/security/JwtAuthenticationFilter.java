@@ -78,6 +78,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 }
 
                 UserPrincipal principal = userDetailsService.loadUserById(claims.userId());
+                if (!principal.isEnabled()) {
+                    log.debug("Rejected JWT for inactive user {}", claims.userId());
+                    SecurityContextHolder.clearContext();
+                    filterChain.doFilter(request, response);
+                    return;
+                }
 
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(
