@@ -28,6 +28,7 @@ public class JwtService {
     private static final String TOKEN_TYPE_CLAIM = "type";
     private static final String ACCESS_TOKEN_TYPE = "access";
     private static final String EMAIL_CLAIM = "email";
+    private static final String CLIENT_CLAIM = "client";
     private static final int REFRESH_TOKEN_BYTE_LENGTH = 32;
 
     private final SecureRandom secureRandom = new SecureRandom();
@@ -37,6 +38,11 @@ public class JwtService {
     private final Clock clock;
 
     public String generateAccessToken(UserPrincipal principal) {
+        return generateAccessToken(principal, ClientApp.MOBILE);
+    }
+
+    public String generateAccessToken(UserPrincipal principal, ClientApp clientApp) {
+        ClientApp resolvedClient = clientApp != null ? clientApp : ClientApp.MOBILE;
         Instant now = clock.instant();
         Instant expiresAt = now.plus(jwtProperties.accessTokenExpiration());
 
@@ -52,6 +58,7 @@ public class JwtService {
                 .id(UUID.randomUUID().toString())
                 .claim(EMAIL_CLAIM, principal.getEmail())
                 .claim(TOKEN_TYPE_CLAIM, ACCESS_TOKEN_TYPE)
+                .claim(CLIENT_CLAIM, resolvedClient.name())
                 .build();
 
         return jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
@@ -63,6 +70,17 @@ public class JwtService {
         String tokenType = jwt.getClaimAsString(TOKEN_TYPE_CLAIM);
         if (!ACCESS_TOKEN_TYPE.equals(tokenType)) {
             throw new JwtException("Invalid token type");
+        }
+
+        String rawClient = jwt.getClaimAsString(CLIENT_CLAIM);
+        if (rawClient == null || rawClient.isBlank()) {
+            throw new JwtException("Missing client claim");
+        }
+        ClientApp clientApp;
+        try {
+            clientApp = ClientApp.valueOf(rawClient.trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            throw new JwtException("Invalid client claim", ex);
         }
 
         String subject = jwt.getSubject();
@@ -80,6 +98,7 @@ public class JwtService {
         return new AccessTokenClaims(
                 userId,
                 jwt.getClaimAsString(EMAIL_CLAIM),
+                clientApp,
                 jwt.getExpiresAt()
         );
     }
@@ -108,6 +127,6 @@ public class JwtService {
         }
     }
 
-    public record AccessTokenClaims(UUID userId, String email, Instant expiresAt) {
+    public record AccessTokenClaims(UUID userId, String email, ClientApp clientApp, Instant expiresAt) {
     }
 }

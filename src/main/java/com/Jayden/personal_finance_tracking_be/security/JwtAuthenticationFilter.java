@@ -5,9 +5,13 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.net.URI;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -15,6 +19,7 @@ import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import tools.jackson.databind.ObjectMapper;
 
 @Slf4j
 @Component
@@ -25,6 +30,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
     private final CustomUserDetailsService userDetailsService;
+    private final ObjectMapper objectMapper;
 
     @Override
     protected void doFilterInternal(
@@ -48,6 +54,29 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (SecurityContextHolder.getContext().getAuthentication() == null) {
             try {
                 JwtService.AccessTokenClaims claims = jwtService.parseAccessToken(token);
+
+                ClientApp requiredClient = ClientApp.requiredForPath(request.getRequestURI());
+                if (requiredClient != null && claims.clientApp() != requiredClient) {
+                    log.warn(
+                            "Blocked cross-client JWT usage: {} token attempted to access {} endpoint {}",
+                            claims.clientApp(),
+                            requiredClient,
+                            request.getRequestURI()
+                    );
+                    SecurityContextHolder.clearContext();
+                    ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                            HttpStatus.FORBIDDEN,
+                            "Access token issued for " + claims.clientApp()
+                                    + " cannot access " + requiredClient + " endpoints"
+                    );
+                    problem.setTitle("Forbidden");
+                    problem.setInstance(URI.create(request.getRequestURI()));
+                    response.setStatus(HttpStatus.FORBIDDEN.value());
+                    response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+                    objectMapper.writeValue(response.getOutputStream(), problem);
+                    return;
+                }
+
                 UserPrincipal principal = userDetailsService.loadUserById(claims.userId());
 
                 UsernamePasswordAuthenticationToken authentication =

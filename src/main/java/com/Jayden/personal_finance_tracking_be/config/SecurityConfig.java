@@ -1,5 +1,6 @@
 package com.Jayden.personal_finance_tracking_be.config;
 
+import com.Jayden.personal_finance_tracking_be.security.ApiKeyAuthenticationFilter;
 import com.Jayden.personal_finance_tracking_be.security.JwtAuthenticationFilter;
 import com.Jayden.personal_finance_tracking_be.security.RestAccessDeniedHandler;
 import com.Jayden.personal_finance_tracking_be.security.RestAuthenticationEntryPoint;
@@ -8,7 +9,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -37,14 +40,16 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties({JwtProperties.class, CorsProperties.class})
+@EnableConfigurationProperties({JwtProperties.class, CorsProperties.class, ApiKeyProperties.class})
 public class SecurityConfig {
 
     private static final int MIN_HS256_KEY_BYTES = 32;
+    private static final int MIN_API_KEY_LENGTH = 16;
 
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
+            ApiKeyAuthenticationFilter apiKeyAuthenticationFilter,
             JwtAuthenticationFilter jwtAuthenticationFilter,
             RestAuthenticationEntryPoint authenticationEntryPoint,
             RestAccessDeniedHandler accessDeniedHandler
@@ -71,9 +76,46 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/info").permitAll()
                         .anyRequest().authenticated()
                 )
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(apiKeyAuthenticationFilter, JwtAuthenticationFilter.class);
 
         return http.build();
+    }
+
+    @Bean
+    public FilterRegistrationBean<ApiKeyAuthenticationFilter> disableAutoApiKeyFilterRegistration(
+            ApiKeyAuthenticationFilter filter
+    ) {
+        FilterRegistrationBean<ApiKeyAuthenticationFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
+    public InitializingBean apiKeyConfigurationValidator(ApiKeyProperties props) {
+        return () -> {
+            validateApiKey(props.mobileKey(), "API_KEY_MOBILE", "app.security.api-key.mobile-key");
+            validateApiKey(props.dashboardKey(), "API_KEY_DASHBOARD", "app.security.api-key.dashboard-key");
+            if (props.mobileKey().equals(props.dashboardKey())) {
+                throw new IllegalStateException(
+                        "API_KEY_MOBILE and API_KEY_DASHBOARD must be distinct values and cannot be shared."
+                );
+            }
+        };
+    }
+
+    private void validateApiKey(String value, String envVar, String propertyName) {
+        if (value == null || value.isBlank() || (value.startsWith("${") && value.endsWith("}"))) {
+            throw new IllegalStateException(
+                    "Client API key is not configured. Set " + envVar + " (" + propertyName
+                            + ") in .env.dev / .env.prod or OS environment variables."
+            );
+        }
+        if (value.length() < MIN_API_KEY_LENGTH) {
+            throw new IllegalStateException(
+                    envVar + " must be at least " + MIN_API_KEY_LENGTH + " characters long."
+            );
+        }
     }
 
     @Bean
@@ -124,7 +166,13 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(corsProperties.allowedOrigins());
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "X-Requested-With"));
+        configuration.setAllowedHeaders(List.of(
+                "Authorization",
+                "Content-Type",
+                "Accept",
+                "X-Requested-With",
+                "X-API-Key"
+        ));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
 
