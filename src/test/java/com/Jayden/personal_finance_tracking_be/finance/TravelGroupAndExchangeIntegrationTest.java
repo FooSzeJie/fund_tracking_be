@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -14,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.Jayden.personal_finance_tracking_be.auth.repository.RefreshTokenRepository;
 import com.Jayden.personal_finance_tracking_be.category.repository.CategoryRepository;
+import com.Jayden.personal_finance_tracking_be.config.ApiKeyProperties;
 import com.Jayden.personal_finance_tracking_be.expense.repository.ExpenseRepository;
 import com.Jayden.personal_finance_tracking_be.group.repository.FinanceGroupRepository;
 import com.Jayden.personal_finance_tracking_be.group.repository.GroupExpenseSplitRepository;
@@ -32,6 +34,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -39,7 +43,9 @@ import tools.jackson.databind.ObjectMapper;
 @AutoConfigureMockMvc
 class TravelGroupAndExchangeIntegrationTest {
 
-    @Autowired private MockMvc mockMvc;
+    @Autowired private WebApplicationContext webApplicationContext;
+    @Autowired private ApiKeyProperties apiKeyProperties;
+    private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private GroupExpenseSplitRepository splitRepository;
     @Autowired private ExpenseRepository expenseRepository;
@@ -53,6 +59,10 @@ class TravelGroupAndExchangeIntegrationTest {
 
     @BeforeEach
     void cleanDatabase() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
+                .apply(springSecurity())
+                .defaultRequest(get("/").header(apiKeyProperties.headerName(), apiKeyProperties.mobileKey()))
+                .build();
         splitRepository.deleteAll();
         expenseRepository.deleteAll();
         groupMemberRepository.deleteAll();

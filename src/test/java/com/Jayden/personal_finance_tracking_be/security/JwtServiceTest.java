@@ -60,7 +60,12 @@ class JwtServiceTest {
 
         assertThat(claims.userId()).isEqualTo(userId);
         assertThat(claims.email()).isEqualTo("jayden@example.com");
+        assertThat(claims.clientApp()).isEqualTo(ClientApp.MOBILE);
         assertThat(claims.expiresAt()).isAfter(Instant.now());
+
+        String dashboardToken = jwtService.generateAccessToken(principal, ClientApp.DASHBOARD);
+        JwtService.AccessTokenClaims dashboardClaims = jwtService.parseAccessToken(dashboardToken);
+        assertThat(dashboardClaims.clientApp()).isEqualTo(ClientApp.DASHBOARD);
     }
 
     @Test
@@ -92,6 +97,24 @@ class JwtServiceTest {
         assertThatThrownBy(() -> jwtService.parseAccessToken(nonAccessToken))
                 .isInstanceOf(JwtException.class)
                 .hasMessageContaining("Invalid token type");
+    }
+
+    @Test
+    void parseAccessToken_rejectsMissingOrInvalidClientClaim() {
+        Instant now = Instant.now();
+        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).type("JWT").build();
+        JwtClaimsSet missingClient = JwtClaimsSet.builder()
+                .issuer(ISSUER)
+                .issuedAt(now)
+                .expiresAt(now.plusSeconds(300))
+                .subject(UUID.randomUUID().toString())
+                .claim("type", "access")
+                .build();
+        String tokenWithoutClient = jwtEncoder.encode(JwtEncoderParameters.from(header, missingClient)).getTokenValue();
+
+        assertThatThrownBy(() -> jwtService.parseAccessToken(tokenWithoutClient))
+                .isInstanceOf(JwtException.class)
+                .hasMessageContaining("Missing client claim");
     }
 
     @Test

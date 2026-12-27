@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -14,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.Jayden.personal_finance_tracking_be.auth.entity.RefreshToken;
 import com.Jayden.personal_finance_tracking_be.auth.repository.RefreshTokenRepository;
 import com.Jayden.personal_finance_tracking_be.category.repository.CategoryRepository;
+import com.Jayden.personal_finance_tracking_be.config.ApiKeyProperties;
 import com.Jayden.personal_finance_tracking_be.config.JwtProperties;
 import com.Jayden.personal_finance_tracking_be.expense.repository.ExpenseRepository;
 import com.Jayden.personal_finance_tracking_be.group.repository.FinanceGroupRepository;
@@ -41,6 +43,8 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -49,6 +53,11 @@ import tools.jackson.databind.ObjectMapper;
 class AuthAndUserIntegrationTest {
 
     @Autowired
+    private WebApplicationContext webApplicationContext;
+
+    @Autowired
+    private ApiKeyProperties apiKeyProperties;
+
     private MockMvc mockMvc;
 
     @Autowired
@@ -95,6 +104,10 @@ class AuthAndUserIntegrationTest {
 
     @BeforeEach
     void cleanDatabase() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
+                .apply(springSecurity())
+                .defaultRequest(get("/").header(apiKeyProperties.headerName(), apiKeyProperties.mobileKey()))
+                .build();
         groupExpenseSplitRepository.deleteAll();
         expenseRepository.deleteAll();
         groupMemberRepository.deleteAll();
@@ -287,6 +300,7 @@ class AuthAndUserIntegrationTest {
                         .subject(userA.get("user").get("id").asString())
                         .claim("email", "usera@example.com")
                         .claim("type", "access")
+                        .claim("client", "MOBILE")
                         .build()
         )).getTokenValue();
 
