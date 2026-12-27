@@ -1,4 +1,4 @@
-name: CI & Deploy
+name: CI
 
 on:
   pull_request:
@@ -8,15 +8,11 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-permissions:
-  contents: read
-  id-token: write
+  cancel-in-progress: true
 
 jobs:
-  verify_and_deploy:
-    name: Build, Test & Cloud Run Deploy
+  verify:
+    name: Compile, Test & Docker Check
     runs-on: ubuntu-latest
 
     steps:
@@ -46,76 +42,6 @@ jobs:
         if: github.event_name == 'pull_request'
         run: docker build -t fund-tracking-be:ci .
 
-      - name: Validate Cloud Run Configuration
-        id: gcp_config
-        if: github.event_name == 'push' && github.ref == 'refs/heads/deploy'
-        env:
-          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-          GCP_REGION: ${{ vars.GCP_REGION }}
-          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
-          WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          WIF_SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-          SA_KEY: ${{ secrets.GCP_SA_KEY }}
-        run: |
-          missing=()
-          [ -z "$GCP_PROJECT_ID" ] && missing+=("vars.GCP_PROJECT_ID")
-          [ -z "$GCP_REGION" ] && missing+=("vars.GCP_REGION")
-          [ -z "$CLOUD_RUN_SERVICE" ] && missing+=("vars.CLOUD_RUN_SERVICE")
-
-          if [ -n "$WIF_PROVIDER" ] && [ -n "$WIF_SA" ]; then
-            echo "auth_mode=wif" >> "$GITHUB_OUTPUT"
-          elif [ -n "$SA_KEY" ]; then
-            echo "auth_mode=sa_key" >> "$GITHUB_OUTPUT"
-          else
-            missing+=("secrets.GCP_SA_KEY (or secrets.GCP_WORKLOAD_IDENTITY_PROVIDER + secrets.GCP_SERVICE_ACCOUNT)")
-          fi
-
-          if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error::Missing GitHub Actions configuration: ${missing[*]}"
-            exit 1
-          fi
-
-      - name: Authenticate to Google Cloud (Workload Identity)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/deploy' && steps.gcp_config.outputs.auth_mode == 'wif'
-        uses: google-github-actions/auth@v3
-        with:
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-
-      - name: Authenticate to Google Cloud (Service Account Key)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/deploy' && steps.gcp_config.outputs.auth_mode == 'sa_key'
-        uses: google-github-actions/auth@v3
-        with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
-
-      - name: Deploy to Cloud Run
-        id: deploy
-        if: github.event_name == 'push' && github.ref == 'refs/heads/deploy'
-        uses: google-github-actions/deploy-cloudrun@v3
-        with:
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          service: ${{ vars.CLOUD_RUN_SERVICE }}
-          region: ${{ vars.GCP_REGION }}
-          source: ./
-
-      - name: Verify Live Health Endpoint
-        id: health
-        if: github.event_name == 'push' && github.ref == 'refs/heads/deploy'
-        env:
-          DEPLOYED_URL: ${{ steps.deploy.outputs.url }}
-          CONFIGURED_LIVE_URL: ${{ vars.LIVE_URL || 'https://fund-tracking-be.cloud.run' }}
-        run: |
-          TARGET_URL="${DEPLOYED_URL:-$CONFIGURED_LIVE_URL}"
-          TARGET_URL="${TARGET_URL%/}"
-          if [ -z "$TARGET_URL" ]; then
-            echo "No Cloud Run URL returned; skipping health check."
-            exit 0
-          fi
-          echo "Checking health at $TARGET_URL/actuator/health"
-          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "$TARGET_URL/actuator/health"
-          echo ""
-
       - name: Notify Discord
         if: always()
         env:
@@ -138,9 +64,7 @@ jobs:
           COMPILE_OUTCOME: ${{ steps.compile.outcome }}
           TEST_OUTCOME: ${{ steps.test.outcome }}
           DOCKER_OUTCOME: ${{ steps.docker.outcome }}
-          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
-          HEALTH_OUTCOME: ${{ steps.health.outcome }}
-          LIVE_URL: ${{ vars.LIVE_URL || steps.deploy.outputs.url || 'https://fund-tracking-be.cloud.run' }}
+          LIVE_URL: ${{ vars.LIVE_URL || 'https://fund-tracking-be.cloud.run' }}
         run: |
           if [ -z "$DISCORD_WEBHOOK_URL" ]; then
             echo "DISCORD_WEBHOOK_URL secret is not set; skipping notification."
@@ -168,10 +92,7 @@ jobs:
             ENV_LABEL="Pull Request (#$PR_NUMBER)"
             BRANCH_DISPLAY="\`$HEAD_REF\` → \`$BASE_REF\`"
             SUMMARY="$PR_TITLE"
-            LINKS="[View Logs]($RUN_URL)  •  [View PR #$PR_NUMBER]($PR_URL)"
-            if [ -n "$CLEAN_LIVE_URL" ]; then
-              LINKS="$LINKS  •  [Live Health]($CLEAN_LIVE_URL/actuator/health)"
-            fi
+            LINKS="[View Logs]($RUN_URL)  •  [View PR #$PR_NUMBER]($PR_URL)  •  [Live Health]($CLEAN_LIVE_URL/actuator/health)"
             CHECKS="$(step_icon "$COMPILE_OUTCOME") Compile   $(step_icon "$TEST_OUTCOME") Tests   $(step_icon "$DOCKER_OUTCOME") Docker Build"
             if [ "$JOB_STATUS" = "success" ]; then
               TITLE="🔍 PR #$PR_NUMBER Ready to Merge"
@@ -184,16 +105,13 @@ jobs:
             ENV_LABEL="Production (Cloud Run)"
             BRANCH_DISPLAY="\`$REF_NAME\`"
             SUMMARY=$(printf '%s' "$COMMIT_MSG" | head -n 1)
-            LINKS="[View Logs]($RUN_URL)"
-            if [ -n "$CLEAN_LIVE_URL" ]; then
-              LINKS="$LINKS  •  [Live Health]($CLEAN_LIVE_URL/actuator/health)"
-            fi
-            CHECKS="$(step_icon "$COMPILE_OUTCOME") Compile   $(step_icon "$TEST_OUTCOME") Tests   $(step_icon "$DEPLOY_OUTCOME") Cloud Run Deploy   $(step_icon "$HEALTH_OUTCOME") Health Check"
+            LINKS="[View Logs]($RUN_URL)  •  [Live Health]($CLEAN_LIVE_URL/actuator/health)"
+            CHECKS="$(step_icon "$COMPILE_OUTCOME") Compile   $(step_icon "$TEST_OUTCOME") Tests   🚀 Cloud Build Auto-Deploy"
             if [ "$JOB_STATUS" = "success" ]; then
-              TITLE="🚀 Cloud Run Deploy Verified"
+              TITLE="🚀 Backend CI Verified"
               COLOR=1096065
             else
-              TITLE="🚨 Cloud Run Deploy Failed"
+              TITLE="🚨 Backend CI Failed"
               COLOR=15680580
             fi
           fi
