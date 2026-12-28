@@ -1,6 +1,7 @@
 package com.Jayden.personal_finance_tracking_be.user.mapper;
 
 import com.Jayden.personal_finance_tracking_be.user.dto.UserProfileResponse;
+import com.Jayden.personal_finance_tracking_be.user.entity.SpendingWarningMode;
 import com.Jayden.personal_finance_tracking_be.user.entity.User;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -14,6 +15,13 @@ public class UserMapper {
                 ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
                 : user.getDefaultMonthlyRevenue().setScale(2, RoundingMode.HALF_UP);
 
+        SpendingWarningMode warningMode = user.getSpendingWarningMode() == null
+                ? SpendingWarningMode.NONE
+                : user.getSpendingWarningMode();
+        BigDecimal warningValue = user.getSpendingWarningValue() == null
+                ? null
+                : user.getSpendingWarningValue().setScale(2, RoundingMode.HALF_UP);
+
         return new UserProfileResponse(
                 user.getId(),
                 user.getEmail(),
@@ -21,7 +29,9 @@ public class UserMapper {
                 user.getBaseCurrency(),
                 revenue,
                 user.getThemeMode(),
-                user.getLanguage()
+                user.getLanguage(),
+                warningMode,
+                warningValue
         );
     }
 }

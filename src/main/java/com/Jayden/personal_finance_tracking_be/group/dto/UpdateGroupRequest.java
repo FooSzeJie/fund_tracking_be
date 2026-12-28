@@ -20,6 +20,9 @@ public record UpdateGroupRequest(
         @Pattern(regexp = "^[A-Za-z]{3}$", message = "currency must be a 3-letter ISO-4217 code")
         String currency,
 
+        @Pattern(regexp = "^[A-Za-z]{3}$", message = "homeCurrency must be a 3-letter ISO-4217 code")
+        String homeCurrency,
+
         @DecimalMin(value = "0.00", message = "budgetAmount must be greater than or equal to 0")
         @Digits(integer = 15, fraction = 4, message = "budgetAmount has invalid precision")
         BigDecimal budgetAmount,
@@ -33,5 +36,6 @@ public record UpdateGroupRequest(
     public UpdateGroupRequest {
         description = description == null ? null : (description.trim().isEmpty() ? null : description.trim());
         currency = currency == null ? null : currency.trim();
+        homeCurrency = homeCurrency == null ? null : (homeCurrency.trim().isEmpty() ? null : homeCurrency.trim());
     }
 }

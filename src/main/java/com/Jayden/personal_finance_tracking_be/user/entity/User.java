@@ -57,6 +57,14 @@ public class User {
     private BigDecimal defaultMonthlyRevenue = BigDecimal.ZERO;
 
     @Enumerated(EnumType.STRING)
+    @Column(name = "spending_warning_mode", nullable = false, length = 16)
+    @Builder.Default
+    private SpendingWarningMode spendingWarningMode = SpendingWarningMode.NONE;
+
+    @Column(name = "spending_warning_value", precision = 19, scale = 4)
+    private BigDecimal spendingWarningValue;
+
+    @Enumerated(EnumType.STRING)
     @Column(name = "theme_mode", nullable = false, length = 10)
     @Builder.Default
     private ThemeMode themeMode = ThemeMode.SYSTEM;

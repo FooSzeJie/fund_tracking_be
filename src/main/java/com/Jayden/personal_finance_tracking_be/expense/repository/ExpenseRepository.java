@@ -4,6 +4,7 @@ import com.Jayden.personal_finance_tracking_be.expense.entity.Expense;
 import com.Jayden.personal_finance_tracking_be.expense.entity.UsageMode;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -42,6 +43,23 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID>, JpaSpec
               AND e.usageMode = com.Jayden.personal_finance_tracking_be.expense.entity.UsageMode.GROUP
             """)
     BigDecimal sumGroupAmountByGroupId(@Param("groupId") UUID groupId);
+
+    @Query("""
+            SELECT e.group.id, COALESCE(SUM(COALESCE(e.groupAmount, e.amount)), 0)
+            FROM Expense e
+            WHERE e.group.id IN :groupIds
+              AND e.usageMode = com.Jayden.personal_finance_tracking_be.expense.entity.UsageMode.GROUP
+            GROUP BY e.group.id
+            """)
+    List<Object[]> sumGroupAmountsByGroupIds(@Param("groupIds") Collection<UUID> groupIds);
+
+    @Query("""
+            SELECT MIN(e.expenseDate)
+            FROM Expense e
+            WHERE e.user.id = :userId
+              AND e.usageMode = com.Jayden.personal_finance_tracking_be.expense.entity.UsageMode.DAILY
+            """)
+    LocalDate findEarliestDailyExpenseDate(@Param("userId") UUID userId);
 
     @EntityGraph(attributePaths = {"category", "paymentMethod", "user"})
     List<Expense> findAllByGroupIdAndUsageMode(UUID groupId, UsageMode usageMode);

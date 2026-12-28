@@ -31,6 +31,7 @@ public class GroupMapper {
                 group.getMode(),
                 group.getInviteCode(),
                 group.getCurrency(),
+                group.getHomeCurrency(),
                 budget,
                 spent,
                 remaining,

@@ -65,6 +65,10 @@ public class FinanceGroup {
     @Column(name = "currency", nullable = false, length = 3, columnDefinition = "CHAR(3)")
     private String currency;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "home_currency", length = 3, columnDefinition = "CHAR(3)")
+    private String homeCurrency;
+
     @Column(name = "budget_amount", nullable = false, precision = 19, scale = 4)
     private BigDecimal budgetAmount;
 
