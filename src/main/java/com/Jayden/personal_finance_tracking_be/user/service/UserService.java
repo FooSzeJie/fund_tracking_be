@@ -7,6 +7,7 @@ import com.Jayden.personal_finance_tracking_be.revenue.entity.MonthlyRevenue;
 import com.Jayden.personal_finance_tracking_be.revenue.repository.MonthlyRevenueRepository;
 import com.Jayden.personal_finance_tracking_be.user.dto.UpdateUserProfileRequest;
 import com.Jayden.personal_finance_tracking_be.user.dto.UserProfileResponse;
+import com.Jayden.personal_finance_tracking_be.user.entity.SpendingWarningMode;
 import com.Jayden.personal_finance_tracking_be.user.entity.User;
 import com.Jayden.personal_finance_tracking_be.user.mapper.UserMapper;
 import com.Jayden.personal_finance_tracking_be.user.repository.UserRepository;
@@ -77,6 +78,37 @@ public class UserService {
 
         if (request.language() != null) {
             user.setLanguage(request.language().trim().toLowerCase(Locale.ROOT));
+        }
+
+        if (request.spendingWarningMode() != null) {
+            SpendingWarningMode mode = request.spendingWarningMode();
+            if (mode == SpendingWarningMode.NONE) {
+                user.setSpendingWarningMode(SpendingWarningMode.NONE);
+                user.setSpendingWarningValue(null);
+            } else {
+                BigDecimal val = request.spendingWarningValue() != null
+                        ? request.spendingWarningValue()
+                        : user.getSpendingWarningValue();
+                if (val == null || val.compareTo(BigDecimal.ZERO) <= 0) {
+                    throw new BadRequestException("spendingWarningValue must be greater than 0");
+                }
+                if (mode == SpendingWarningMode.PERCENT && val.compareTo(new BigDecimal("100")) > 0) {
+                    throw new BadRequestException("spendingWarningValue percentage must not exceed 100");
+                }
+                user.setSpendingWarningMode(mode);
+                user.setSpendingWarningValue(val.setScale(4, RoundingMode.HALF_UP));
+            }
+        } else if (request.spendingWarningValue() != null
+                && user.getSpendingWarningMode() != SpendingWarningMode.NONE) {
+            BigDecimal val = request.spendingWarningValue();
+            if (val.compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BadRequestException("spendingWarningValue must be greater than 0");
+            }
+            if (user.getSpendingWarningMode() == SpendingWarningMode.PERCENT
+                    && val.compareTo(new BigDecimal("100")) > 0) {
+                throw new BadRequestException("spendingWarningValue percentage must not exceed 100");
+            }
+            user.setSpendingWarningValue(val.setScale(4, RoundingMode.HALF_UP));
         }
 
         User saved = userRepository.save(user);

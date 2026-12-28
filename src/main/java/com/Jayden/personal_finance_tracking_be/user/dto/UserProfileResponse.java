@@ -1,5 +1,6 @@
 package com.Jayden.personal_finance_tracking_be.user.dto;
 
+import com.Jayden.personal_finance_tracking_be.user.entity.SpendingWarningMode;
 import com.Jayden.personal_finance_tracking_be.user.entity.ThemeMode;
 import java.math.BigDecimal;
 import java.util.UUID;
@@ -11,6 +12,8 @@ public record UserProfileResponse(
         String baseCurrency,
         BigDecimal defaultMonthlyRevenue,
         ThemeMode themeMode,
-        String language
+        String language,
+        SpendingWarningMode spendingWarningMode,
+        BigDecimal spendingWarningValue
 ) {
 }

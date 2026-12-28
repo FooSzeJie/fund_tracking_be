@@ -1,5 +1,6 @@
 package com.Jayden.personal_finance_tracking_be.user.dto;
 
+import com.Jayden.personal_finance_tracking_be.user.entity.SpendingWarningMode;
 import com.Jayden.personal_finance_tracking_be.user.entity.ThemeMode;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -21,6 +22,12 @@ public record UpdateUserProfileRequest(
         ThemeMode themeMode,
 
         @Pattern(regexp = "^(en|zh)$", message = "language must be 'en' or 'zh'")
-        String language
+        String language,
+
+        SpendingWarningMode spendingWarningMode,
+
+        @DecimalMin(value = "0.00", message = "spendingWarningValue must be greater than or equal to 0")
+        @Digits(integer = 15, fraction = 4, message = "spendingWarningValue has invalid precision")
+        BigDecimal spendingWarningValue
 ) {
 }
