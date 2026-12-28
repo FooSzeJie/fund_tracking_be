@@ -447,6 +447,56 @@ class DailyFinanceIntegrationTest {
                 .andExpect(jsonPath("$.detail", notNullValue()));
     }
 
+    @Test
+    void updateDefaultMonthlyRevenue_preservesPastMonthsAtOldDefault() throws Exception {
+        String token = registerAndGetToken("revkeep@example.com", "Jayden", "MYR", 5000.00);
+        String fnbId = findSystemCategoryId("Food & Beverage");
+        String tngId = findSystemPaymentMethodId("TNG");
+
+        // Record an expense in a past month (2 months before current UTC month)
+        java.time.YearMonth currentMonth = java.time.YearMonth.now(java.time.ZoneOffset.UTC);
+        java.time.YearMonth pastMonth = currentMonth.minusMonths(2);
+        java.time.LocalDate pastDate = pastMonth.atDay(15);
+
+        mockMvc.perform(post("/api/v1/expenses")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "usageMode", "DAILY",
+                                "categoryId", fnbId,
+                                "paymentMethodId", tngId,
+                                "amount", 50.00,
+                                "currency", "MYR",
+                                "expenseDate", pastDate.toString(),
+                                "note", "Past month lunch"
+                        ))))
+                .andExpect(status().isCreated());
+
+        // Change default monthly revenue from 5000 -> 6500
+        mockMvc.perform(patch("/api/v1/users/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "defaultMonthlyRevenue", 6500.00
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.defaultMonthlyRevenue").value(6500.00));
+
+        // Past month stays preserved at 5000.00
+        mockMvc.perform(get("/api/v1/monthly-revenues/" + pastMonth)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value(5000.00))
+                .andExpect(jsonPath("$.isDefault").value(false));
+
+        // Current month uses the new default 6500.00
+        mockMvc.perform(get("/api/v1/monthly-revenues/" + currentMonth)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value(6500.00))
+                .andExpect(jsonPath("$.isDefault").value(true));
+    }
+
     private String registerAndGetToken(
             String email,
             String displayName,
