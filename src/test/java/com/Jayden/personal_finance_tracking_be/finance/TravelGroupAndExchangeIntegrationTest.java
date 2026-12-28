@@ -395,6 +395,51 @@ class TravelGroupAndExchangeIntegrationTest {
                 .andExpect(jsonPath("$.percentUsed").value(0.00));
     }
 
+    @Test
+    void groupSupportsCustomHomeCurrencyOnCreateAndUpdate() throws Exception {
+        JsonNode owner = registerUser("customhome@example.com", "Jayden", "MYR");
+        String token = owner.get("accessToken").asString();
+
+        // Create SGD group with custom USD homeCurrency (overriding MYR profile currency)
+        MvcResult createRes = mockMvc.perform(post("/api/v1/groups")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "US-Compare Singapore Trip",
+                                "mode", "PERSONAL",
+                                "currency", "SGD",
+                                "homeCurrency", "usd",
+                                "budgetAmount", 500.00
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.currency").value("SGD"))
+                .andExpect(jsonPath("$.homeCurrency").value("USD"))
+                .andReturn();
+
+        String groupId = objectMapper.readTree(createRes.getResponse().getContentAsString())
+                .get("id").asString();
+
+        mockMvc.perform(get("/api/v1/groups/" + groupId + "/summary")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.homeCurrency").value("USD"));
+
+        // Update homeCurrency to MYR
+        mockMvc.perform(patch("/api/v1/groups/" + groupId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "homeCurrency", "MYR"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.homeCurrency").value("MYR"));
+
+        mockMvc.perform(get("/api/v1/groups/" + groupId + "/summary")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.homeCurrency").value("MYR"));
+    }
+
     private JsonNode registerUser(String email, String displayName, String baseCurrency) throws Exception {
         MvcResult res = mockMvc.perform(post("/api/v1/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)

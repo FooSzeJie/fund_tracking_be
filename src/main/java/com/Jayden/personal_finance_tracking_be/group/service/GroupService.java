@@ -110,6 +110,9 @@ public class GroupService {
                 .mode(request.mode())
                 .inviteCode(inviteCode)
                 .currency(MoneyUtils.normalizeCurrency(request.currency()))
+                .homeCurrency(request.homeCurrency() != null
+                        ? MoneyUtils.normalizeCurrency(request.homeCurrency())
+                        : null)
                 .budgetAmount(MoneyUtils.toStorageScale(request.budgetAmount()))
                 .startDate(request.startDate())
                 .endDate(request.endDate())
@@ -180,6 +183,10 @@ public class GroupService {
 
         if (request.currency() != null) {
             group.setCurrency(MoneyUtils.normalizeCurrency(request.currency()));
+        }
+
+        if (request.homeCurrency() != null) {
+            group.setHomeCurrency(MoneyUtils.normalizeCurrency(request.homeCurrency()));
         }
 
         if (request.budgetAmount() != null) {
@@ -283,7 +290,9 @@ public class GroupService {
 
         User currentUser = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-        String homeCurrency = currentUser.getBaseCurrency();
+        String homeCurrency = group.getHomeCurrency() != null
+                ? group.getHomeCurrency()
+                : currentUser.getBaseCurrency();
 
         BigDecimal groupToHomeRate = group.getCurrency().equals(homeCurrency)
                 ? BigDecimal.ONE

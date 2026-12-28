@@ -14,6 +14,7 @@ public record GroupResponse(
         GroupMode mode,
         String inviteCode,
         String currency,
+        String homeCurrency,
         BigDecimal budgetAmount,
         BigDecimal totalSpent,
         BigDecimal remainingAmount,
