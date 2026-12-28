@@ -2,6 +2,7 @@ package com.Jayden.personal_finance_tracking_be.group.repository;
 
 import com.Jayden.personal_finance_tracking_be.group.entity.GroupMember;
 import com.Jayden.personal_finance_tracking_be.group.entity.GroupMode;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -40,4 +41,12 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, UUID> 
     boolean existsByGroupIdAndUserId(UUID groupId, UUID userId);
 
     long countByGroupId(UUID groupId);
+
+    @Query("""
+            SELECT gm.group.id, COUNT(gm)
+            FROM GroupMember gm
+            WHERE gm.group.id IN :groupIds
+            GROUP BY gm.group.id
+            """)
+    List<Object[]> countMembersByGroupIds(@Param("groupIds") Collection<UUID> groupIds);
 }

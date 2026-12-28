@@ -65,11 +65,30 @@ public class GroupService {
     @Transactional(readOnly = true)
     public List<GroupResponse> listGroups(UUID userId, GroupMode mode, boolean includeArchived) {
         List<GroupMember> memberships = groupMemberRepository.findMembershipsForUser(userId, mode, includeArchived);
+        if (memberships.isEmpty()) {
+            return List.of();
+        }
+
+        List<UUID> groupIds = memberships.stream()
+                .map(m -> m.getGroup().getId())
+                .distinct()
+                .toList();
+
+        Map<UUID, Long> memberCountByGroupId = new HashMap<>();
+        for (Object[] row : groupMemberRepository.countMembersByGroupIds(groupIds)) {
+            memberCountByGroupId.put((UUID) row[0], ((Number) row[1]).longValue());
+        }
+
+        Map<UUID, BigDecimal> totalSpentByGroupId = new HashMap<>();
+        for (Object[] row : expenseRepository.sumGroupAmountsByGroupIds(groupIds)) {
+            totalSpentByGroupId.put((UUID) row[0], (BigDecimal) row[1]);
+        }
+
         return memberships.stream()
                 .map(membership -> {
                     FinanceGroup group = membership.getGroup();
-                    long memberCount = groupMemberRepository.countByGroupId(group.getId());
-                    BigDecimal totalSpent = expenseRepository.sumGroupAmountByGroupId(group.getId());
+                    long memberCount = memberCountByGroupId.getOrDefault(group.getId(), 1L);
+                    BigDecimal totalSpent = totalSpentByGroupId.getOrDefault(group.getId(), BigDecimal.ZERO);
                     return groupMapper.toResponse(group, membership.getRole(), memberCount, totalSpent);
                 })
                 .toList();
