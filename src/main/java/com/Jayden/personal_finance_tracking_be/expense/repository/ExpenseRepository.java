@@ -64,6 +64,24 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID>, JpaSpec
     @EntityGraph(attributePaths = {"category", "paymentMethod", "user"})
     List<Expense> findAllByGroupIdAndUsageMode(UUID groupId, UsageMode usageMode);
 
+    @EntityGraph(attributePaths = {"category", "paymentMethod", "user"})
+    @Query("""
+            SELECT e FROM Expense e
+            WHERE e.user.id = :userId
+              AND e.usageMode = com.Jayden.personal_finance_tracking_be.expense.entity.UsageMode.DAILY
+            ORDER BY e.expenseDate DESC, e.createdAt DESC
+            """)
+    List<Expense> findAllDailyByUserIdWithDetails(@Param("userId") UUID userId);
+
+    @EntityGraph(attributePaths = {"category", "paymentMethod", "group", "user"})
+    @Query("""
+            SELECT e FROM Expense e
+            WHERE e.group.id IN :groupIds
+              AND e.usageMode = com.Jayden.personal_finance_tracking_be.expense.entity.UsageMode.GROUP
+            ORDER BY e.expenseDate DESC, e.createdAt DESC
+            """)
+    List<Expense> findAllGroupExpensesByGroupIdsWithDetails(@Param("groupIds") Collection<UUID> groupIds);
+
     @EntityGraph(attributePaths = {"category", "paymentMethod"})
     @Query("""
             SELECT e FROM Expense e
