@@ -16,6 +16,8 @@ import com.Jayden.personal_finance_tracking_be.group.dto.GroupResponse;
 import com.Jayden.personal_finance_tracking_be.group.dto.GroupSettlementResponse;
 import com.Jayden.personal_finance_tracking_be.group.entity.GroupMode;
 import com.Jayden.personal_finance_tracking_be.group.service.GroupService;
+import com.Jayden.personal_finance_tracking_be.income.dto.IncomeResponse;
+import com.Jayden.personal_finance_tracking_be.income.service.IncomeService;
 import com.Jayden.personal_finance_tracking_be.paymentmethod.dto.PaymentMethodResponse;
 import com.Jayden.personal_finance_tracking_be.paymentmethod.service.PaymentMethodService;
 import com.Jayden.personal_finance_tracking_be.revenue.dto.MonthlyRevenueResponse;
@@ -48,6 +50,7 @@ public class BootstrapService {
     private final ExpenseMapper expenseMapper;
     private final MonthlyRevenueService monthlyRevenueService;
     private final FixedExpenseService fixedExpenseService;
+    private final IncomeService incomeService;
     private final ExchangeService exchangeService;
     private final Clock clock;
 
@@ -97,6 +100,7 @@ public class BootstrapService {
         MonthlyRevenueResponse monthlyRevenue =
                 monthlyRevenueService.getForMonth(userId, selectedMonth.toString());
         List<FixedExpenseResponse> fixedExpenses = fixedExpenseService.list(userId);
+        List<IncomeResponse> incomes = incomeService.list(userId, null, null);
 
         ExchangeRatesResponse exchangeRates = null;
         try {
@@ -115,6 +119,7 @@ public class BootstrapService {
                 settlements,
                 monthlyRevenue,
                 fixedExpenses,
+                incomes,
                 exchangeRates
         );
     }

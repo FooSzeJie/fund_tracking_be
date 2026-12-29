@@ -6,6 +6,7 @@ import com.Jayden.personal_finance_tracking_be.expense.dto.ExpenseResponse;
 import com.Jayden.personal_finance_tracking_be.fixedexpense.dto.FixedExpenseResponse;
 import com.Jayden.personal_finance_tracking_be.group.dto.GroupResponse;
 import com.Jayden.personal_finance_tracking_be.group.dto.GroupSettlementResponse;
+import com.Jayden.personal_finance_tracking_be.income.dto.IncomeResponse;
 import com.Jayden.personal_finance_tracking_be.paymentmethod.dto.PaymentMethodResponse;
 import com.Jayden.personal_finance_tracking_be.revenue.dto.MonthlyRevenueResponse;
 import com.Jayden.personal_finance_tracking_be.user.dto.UserProfileResponse;
@@ -27,6 +28,7 @@ public record BootstrapResponse(
         Map<UUID, GroupSettlementResponse> groupSettlements,
         MonthlyRevenueResponse monthlyRevenue,
         List<FixedExpenseResponse> fixedExpenses,
+        List<IncomeResponse> incomes,
         ExchangeRatesResponse exchangeRates
 ) {
 }

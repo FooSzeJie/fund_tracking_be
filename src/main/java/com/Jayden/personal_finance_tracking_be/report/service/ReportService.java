@@ -8,6 +8,8 @@ import com.Jayden.personal_finance_tracking_be.common.util.MoneyUtils;
 import com.Jayden.personal_finance_tracking_be.common.util.YearMonthUtils;
 import com.Jayden.personal_finance_tracking_be.expense.entity.Expense;
 import com.Jayden.personal_finance_tracking_be.expense.repository.ExpenseRepository;
+import com.Jayden.personal_finance_tracking_be.income.entity.Income;
+import com.Jayden.personal_finance_tracking_be.income.repository.IncomeRepository;
 import com.Jayden.personal_finance_tracking_be.report.dto.MonthlyCategoryDetailResponse;
 import com.Jayden.personal_finance_tracking_be.report.dto.MonthlySummaryResponse;
 import com.Jayden.personal_finance_tracking_be.report.dto.MonthlyTrendsResponse;
@@ -46,6 +48,7 @@ public class ReportService {
     private final UserRepository userRepository;
     private final MonthlyRevenueRepository monthlyRevenueRepository;
     private final ExpenseRepository expenseRepository;
+    private final IncomeRepository incomeRepository;
     private final CategoryRepository categoryRepository;
     private final ReportMapper reportMapper;
     private final Clock clock;
@@ -60,9 +63,18 @@ public class ReportService {
 
         Optional<MonthlyRevenue> override = monthlyRevenueRepository.findByUserIdAndYearMonth(userId, monthKey);
         boolean isDefaultRevenue = override.isEmpty();
-        BigDecimal revenue = MoneyUtils.toDisplayScale(
-                override.map(MonthlyRevenue::getAmount).orElse(user.getDefaultMonthlyRevenue())
+        BigDecimal baseRevenue = override.map(MonthlyRevenue::getAmount).orElse(user.getDefaultMonthlyRevenue());
+
+        List<Income> monthIncomes = incomeRepository.findByUserIdAndIncomeDateBetweenOrderByIncomeDateDescCreatedAtDesc(
+                userId,
+                targetMonth.atDay(1),
+                targetMonth.atEndOfMonth()
         );
+        BigDecimal extraIncomeRaw = monthIncomes.stream()
+                .map(Income::getBaseAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal revenue = MoneyUtils.toDisplayScale(baseRevenue.add(extraIncomeRaw));
 
         List<Expense> dailyExpenses = expenseRepository.findDailyExpensesForUserBetween(
                 userId,
@@ -179,6 +191,9 @@ public class ReportService {
         LocalDate rangeStart = startMonth.atDay(1);
         LocalDate rangeEnd = endMonth.atEndOfMonth();
         List<Expense> dailyExpenses = expenseRepository.findDailyExpensesForUserBetween(userId, rangeStart, rangeEnd);
+        List<Income> rangeIncomes = incomeRepository.findByUserIdAndIncomeDateBetweenOrderByIncomeDateDescCreatedAtDesc(
+                userId, rangeStart, rangeEnd
+        );
 
         Map<String, BigDecimal> spendingByMonth = new HashMap<>();
         for (Expense expense : dailyExpenses) {
@@ -186,14 +201,20 @@ public class ReportService {
             spendingByMonth.merge(key, expense.getBaseAmount(), BigDecimal::add);
         }
 
+        Map<String, BigDecimal> extraIncomeByMonth = new HashMap<>();
+        for (Income income : rangeIncomes) {
+            String key = YearMonth.from(income.getIncomeDate()).toString();
+            extraIncomeByMonth.merge(key, income.getBaseAmount(), BigDecimal::add);
+        }
+
         List<MonthlyTrendsResponse.MonthlyTrendPoint> points = new ArrayList<>(months);
         for (YearMonth ym : window) {
             String key = ym.toString();
             MonthlyRevenue override = revenueByMonth.get(key);
             boolean isDefault = override == null;
-            BigDecimal revenue = MoneyUtils.toDisplayScale(
-                    override != null ? override.getAmount() : user.getDefaultMonthlyRevenue()
-            );
+            BigDecimal baseRev = override != null ? override.getAmount() : user.getDefaultMonthlyRevenue();
+            BigDecimal extraRev = extraIncomeByMonth.getOrDefault(key, BigDecimal.ZERO);
+            BigDecimal revenue = MoneyUtils.toDisplayScale(baseRev.add(extraRev));
             BigDecimal spending = MoneyUtils.toDisplayScale(spendingByMonth.getOrDefault(key, BigDecimal.ZERO));
             BigDecimal saved = revenue.subtract(spending);
             BigDecimal rate = MoneyUtils.percentage(saved, revenue);
