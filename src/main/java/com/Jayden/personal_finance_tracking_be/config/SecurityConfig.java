@@ -104,6 +104,15 @@ public class SecurityConfig {
     }
 
     @Bean
+    public FilterRegistrationBean<JwtAuthenticationFilter> disableAutoJwtFilterRegistration(
+            JwtAuthenticationFilter filter
+    ) {
+        FilterRegistrationBean<JwtAuthenticationFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
     public InitializingBean apiKeyConfigurationValidator(ApiKeyProperties props) {
         return () -> {
             validateApiKey(props.mobileKey(), "API_KEY_MOBILE", "app.security.api-key.mobile-key");
@@ -183,7 +192,8 @@ public class SecurityConfig {
                 "Content-Type",
                 "Accept",
                 "X-Requested-With",
-                "X-API-Key"
+                "X-API-Key",
+                "Idempotency-Key"
         ));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);

@@ -82,6 +82,9 @@ public class User {
     @Builder.Default
     private boolean active = true;
 
+    @Column(name = "registration_request_id", unique = true, length = 64)
+    private String registrationRequestId;
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
