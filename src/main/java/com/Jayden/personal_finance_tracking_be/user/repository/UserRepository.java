@@ -11,5 +11,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Optional<User> findByEmailIgnoreCase(String email);
 
+    Optional<User> findByRegistrationRequestId(String registrationRequestId);
+
     boolean existsByEmailIgnoreCase(String email);
 }

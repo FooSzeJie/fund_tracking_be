@@ -12,9 +12,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.Jayden.personal_finance_tracking_be.auth.dto.AuthResponse;
+import com.Jayden.personal_finance_tracking_be.auth.dto.RegisterRequest;
 import com.Jayden.personal_finance_tracking_be.auth.entity.RefreshToken;
 import com.Jayden.personal_finance_tracking_be.auth.repository.RefreshTokenRepository;
+import com.Jayden.personal_finance_tracking_be.auth.service.AuthService;
 import com.Jayden.personal_finance_tracking_be.category.repository.CategoryRepository;
+import com.Jayden.personal_finance_tracking_be.common.exception.ConflictException;
 import com.Jayden.personal_finance_tracking_be.config.ApiKeyProperties;
 import com.Jayden.personal_finance_tracking_be.config.JwtProperties;
 import com.Jayden.personal_finance_tracking_be.expense.repository.ExpenseRepository;
@@ -26,8 +30,13 @@ import com.Jayden.personal_finance_tracking_be.revenue.repository.MonthlyRevenue
 import com.Jayden.personal_finance_tracking_be.security.JwtService;
 import com.Jayden.personal_finance_tracking_be.user.entity.User;
 import com.Jayden.personal_finance_tracking_be.user.repository.UserRepository;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,6 +110,9 @@ class AuthAndUserIntegrationTest {
 
     @Autowired
     private JwtProperties jwtProperties;
+
+    @Autowired
+    private AuthService authService;
 
     @BeforeEach
     void cleanDatabase() {
@@ -193,6 +205,133 @@ class AuthAndUserIntegrationTest {
                 .andExpect(jsonPath("$.title").value("Conflict"))
                 .andExpect(jsonPath("$.status").value(409))
                 .andExpect(jsonPath("$.instance").value("/api/v1/auth/register"));
+    }
+
+    @Test
+    void register_withIdempotencyKey_replaysSessionAndRejectsMismatchedKeyOrPassword() throws Exception {
+        String key = "reg-idem-550e8400-e29b-41d4-a716-446655440000";
+        Map<String, Object> payload = Map.of(
+                "email", "coldstart@example.com",
+                "password", "secret123",
+                "displayName", "Cold Start User",
+                "baseCurrency", "MYR",
+                "defaultMonthlyRevenue", 3500.00
+        );
+
+        MvcResult first = mockMvc.perform(post("/api/v1/auth/register")
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.user.email").value("coldstart@example.com"))
+                .andReturn();
+        String firstUserId = objectMapper.readTree(first.getResponse().getContentAsString())
+                .get("user").get("id").asString();
+
+        // Exact retry (same Idempotency-Key + email + password) replays a fresh session instead of 409
+        MvcResult replay = mockMvc.perform(post("/api/v1/auth/register")
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "COLDSTART@example.com",
+                                "password", "secret123",
+                                "displayName", "Cold Start User"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.accessToken", notNullValue()))
+                .andExpect(jsonPath("$.refreshToken", notNullValue()))
+                .andExpect(jsonPath("$.user.id").value(firstUserId))
+                .andReturn();
+        assertThat(userRepository.count()).isEqualTo(1);
+        assertThat(objectMapper.readTree(replay.getResponse().getContentAsString())
+                .get("user").get("email").asString()).isEqualTo("coldstart@example.com");
+
+        // Same key with wrong password must still return 409 Conflict
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "coldstart@example.com",
+                                "password", "wrong-pass",
+                                "displayName", "Cold Start User"
+                        ))))
+                .andExpect(status().isConflict());
+
+        // Different key or missing key for existing email must return 409 Conflict
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .header("Idempotency-Key", "different-idem-key-123456")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isConflict());
+
+        // Reusing the same Idempotency-Key for a different email is rejected with 409 Conflict
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "other-user@example.com",
+                                "password", "secret123",
+                                "displayName", "Other User"
+                        ))))
+                .andExpect(status().isConflict());
+
+        // Invalid Idempotency-Key format returns 400 Bad Request
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .header("Idempotency-Key", "bad key!")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "third@example.com",
+                                "password", "secret123",
+                                "displayName", "Third User"
+                        ))))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void register_concurrentIdenticalRequestsWithSameIdempotencyKey_bothReturnValidSession() throws Exception {
+        String key = "concurrent-idem-key-987654321";
+        RegisterRequest req = new RegisterRequest(
+                "race@example.com",
+                "password123",
+                "Race User",
+                "MYR",
+                BigDecimal.ZERO,
+                null,
+                "en"
+        );
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch startGate = new CountDownLatch(1);
+        try {
+            Future<AuthResponse> f1 = pool.submit(() -> {
+                startGate.await();
+                return authService.register(req, key);
+            });
+            Future<AuthResponse> f2 = pool.submit(() -> {
+                startGate.await();
+                return authService.register(req, key);
+            });
+
+            startGate.countDown();
+            AuthResponse r1 = f1.get();
+            AuthResponse r2 = f2.get();
+
+            assertThat(r1.user().id()).isEqualTo(r2.user().id());
+            assertThat(r1.accessToken()).isNotBlank();
+            assertThat(r2.accessToken()).isNotBlank();
+            assertThat(userRepository.count()).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // Concurrent/duplicate without matching key still throws ConflictException cleanly
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> authService.register(req, null)))
+                .isInstanceOf(ConflictException.class);
     }
 
     @Test

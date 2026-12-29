@@ -25,5 +25,5 @@ USER appuser
 # Document that Spring Boot listens on port 8080
 EXPOSE 8080
 
-# Cap JVM heap to 75% of container RAM so Cloud Run doesn't OOM-kill it
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
+# Cap JVM heap to 75% of container RAM and use C1-only JIT compilation to cut Cloud Run cold-start time
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-XX:TieredStopAtLevel=1", "-jar", "/app/app.jar"]
