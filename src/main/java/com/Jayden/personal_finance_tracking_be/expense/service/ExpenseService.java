@@ -14,6 +14,7 @@ import com.Jayden.personal_finance_tracking_be.expense.dto.ExpenseResponse;
 import com.Jayden.personal_finance_tracking_be.expense.dto.ExpenseSplitRequest;
 import com.Jayden.personal_finance_tracking_be.expense.dto.UpdateExpenseRequest;
 import com.Jayden.personal_finance_tracking_be.expense.entity.Expense;
+import com.Jayden.personal_finance_tracking_be.expense.entity.ExpenseSplitMode;
 import com.Jayden.personal_finance_tracking_be.expense.entity.UsageMode;
 import com.Jayden.personal_finance_tracking_be.expense.mapper.ExpenseMapper;
 import com.Jayden.personal_finance_tracking_be.expense.repository.ExpenseRepository;
@@ -169,7 +170,14 @@ public class ExpenseService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
-        FinanceGroup group = resolveAndValidateGroup(userId, request.usageMode(), request.groupId(), request.splits());
+        FinanceGroup group = resolveAndValidateGroup(
+                userId,
+                request.usageMode(),
+                request.groupId(),
+                request.splitMode(),
+                request.splits()
+        );
+        ExpenseSplitMode effectiveSplitMode = resolveEffectiveSplitMode(request.usageMode(), request.splitMode());
         Category category = resolveCategory(userId, request.categoryId(), null);
         PaymentMethod paymentMethod = resolvePaymentMethod(userId, request.paymentMethodId(), null);
 
@@ -185,6 +193,7 @@ public class ExpenseService {
         Expense expense = Expense.builder()
                 .user(user)
                 .usageMode(request.usageMode())
+                .splitMode(effectiveSplitMode)
                 .group(group)
                 .category(category)
                 .paymentMethod(paymentMethod)
@@ -199,7 +208,9 @@ public class ExpenseService {
                 .build();
 
         Expense saved = expenseRepository.save(expense);
-        List<GroupExpenseSplit> savedSplits = saveSplitsIfProvided(saved, group, request.splits());
+        List<GroupExpenseSplit> savedSplits = effectiveSplitMode == ExpenseSplitMode.SELF
+                ? List.of()
+                : saveSplitsIfProvided(saved, group, request.splits());
 
         if (group != null) {
             group.setUpdatedAt(clock.instant());
@@ -233,8 +244,10 @@ public class ExpenseService {
                 userId,
                 request.usageMode(),
                 request.groupId(),
+                request.splitMode(),
                 request.splits()
         );
+        ExpenseSplitMode effectiveSplitMode = resolveEffectiveSplitMode(request.usageMode(), request.splitMode());
         Category category = resolveCategory(userId, request.categoryId(), existing.getCategory().getId());
         PaymentMethod paymentMethod = resolvePaymentMethod(
                 userId,
@@ -252,6 +265,7 @@ public class ExpenseService {
         );
 
         existing.setUsageMode(request.usageMode());
+        existing.setSplitMode(effectiveSplitMode);
         existing.setGroup(targetGroup);
         existing.setCategory(category);
         existing.setPaymentMethod(paymentMethod);
@@ -268,7 +282,9 @@ public class ExpenseService {
 
         groupExpenseSplitRepository.deleteByExpenseId(saved.getId());
         groupExpenseSplitRepository.flush();
-        List<GroupExpenseSplit> savedSplits = saveSplitsIfProvided(saved, targetGroup, request.splits());
+        List<GroupExpenseSplit> savedSplits = effectiveSplitMode == ExpenseSplitMode.SELF
+                ? List.of()
+                : saveSplitsIfProvided(saved, targetGroup, request.splits());
 
         touchGroup(previousGroup);
         if (targetGroup != null && (previousGroup == null || !previousGroup.getId().equals(targetGroup.getId()))) {
@@ -290,10 +306,18 @@ public class ExpenseService {
         touchGroup(group);
     }
 
+    private ExpenseSplitMode resolveEffectiveSplitMode(UsageMode usageMode, ExpenseSplitMode requested) {
+        if (usageMode != UsageMode.GROUP) {
+            return ExpenseSplitMode.SHARED;
+        }
+        return requested != null ? requested : ExpenseSplitMode.SHARED;
+    }
+
     private FinanceGroup resolveAndValidateGroup(
             UUID userId,
             UsageMode usageMode,
             UUID groupId,
+            ExpenseSplitMode splitMode,
             List<ExpenseSplitRequest> splits
     ) {
         if (usageMode == UsageMode.DAILY) {
@@ -308,6 +332,10 @@ public class ExpenseService {
 
         if (groupId == null) {
             throw new BadRequestException("groupId is required when usageMode is GROUP");
+        }
+
+        if (splitMode == ExpenseSplitMode.SELF && splits != null && !splits.isEmpty()) {
+            throw new BadRequestException("splits cannot be provided when splitMode is SELF");
         }
 
         FinanceGroup group = requireGroupMembership(userId, groupId).getGroup();

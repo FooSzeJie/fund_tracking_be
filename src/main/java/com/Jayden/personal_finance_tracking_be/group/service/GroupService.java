@@ -8,6 +8,7 @@ import com.Jayden.personal_finance_tracking_be.common.exception.ResourceNotFound
 import com.Jayden.personal_finance_tracking_be.common.util.MoneyUtils;
 import com.Jayden.personal_finance_tracking_be.exchange.service.ExchangeService;
 import com.Jayden.personal_finance_tracking_be.expense.entity.Expense;
+import com.Jayden.personal_finance_tracking_be.expense.entity.ExpenseSplitMode;
 import com.Jayden.personal_finance_tracking_be.expense.entity.UsageMode;
 import com.Jayden.personal_finance_tracking_be.expense.repository.ExpenseRepository;
 import com.Jayden.personal_finance_tracking_be.group.dto.CreateGroupRequest;
@@ -301,6 +302,8 @@ public class GroupService {
         List<Expense> groupExpenses = expenseRepository.findAllByGroupIdAndUsageMode(groupId, UsageMode.GROUP);
 
         BigDecimal totalSpent = BigDecimal.ZERO;
+        BigDecimal sharedSpent = BigDecimal.ZERO;
+        BigDecimal selfPaySpent = BigDecimal.ZERO;
         BigDecimal totalSpentHome = BigDecimal.ZERO;
         Map<UUID, CategoryAggregate> byCategory = new LinkedHashMap<>();
 
@@ -318,6 +321,11 @@ public class GroupService {
             }
 
             totalSpent = totalSpent.add(amountInGroup);
+            if (expense.getSplitMode() == ExpenseSplitMode.SELF) {
+                selfPaySpent = selfPaySpent.add(amountInGroup);
+            } else {
+                sharedSpent = sharedSpent.add(amountInGroup);
+            }
             totalSpentHome = totalSpentHome.add(amountInHome);
 
             Category category = expense.getCategory();
@@ -365,6 +373,8 @@ public class GroupService {
                 group.getCurrency(),
                 budgetDisplay,
                 spentDisplay,
+                MoneyUtils.toDisplayScale(sharedSpent),
+                MoneyUtils.toDisplayScale(selfPaySpent),
                 remainingDisplay,
                 percentUsed,
                 isOverBudget,
@@ -396,6 +406,8 @@ public class GroupService {
         }
 
         BigDecimal totalGroupSpending = BigDecimal.ZERO;
+        BigDecimal sharedSpending = BigDecimal.ZERO;
+        BigDecimal selfPaySpending = BigDecimal.ZERO;
 
         for (Expense expense : expenses) {
             BigDecimal expenseAmount = MoneyUtils.toDisplayScale(
@@ -410,6 +422,13 @@ public class GroupService {
             );
             payerLedger.paid = payerLedger.paid.add(expenseAmount);
 
+            if (expense.getSplitMode() == ExpenseSplitMode.SELF) {
+                selfPaySpending = selfPaySpending.add(expenseAmount);
+                payerLedger.share = payerLedger.share.add(expenseAmount);
+                continue;
+            }
+
+            sharedSpending = sharedSpending.add(expenseAmount);
             List<GroupExpenseSplit> explicitSplits = splitsByExpenseId.get(expense.getId());
             if (explicitSplits != null && !explicitSplits.isEmpty()) {
                 for (GroupExpenseSplit split : explicitSplits) {
@@ -489,6 +508,8 @@ public class GroupService {
                 group.getId(),
                 group.getCurrency(),
                 MoneyUtils.toDisplayScale(totalGroupSpending),
+                MoneyUtils.toDisplayScale(sharedSpending),
+                MoneyUtils.toDisplayScale(selfPaySpending),
                 memberBalances,
                 transfers
         );

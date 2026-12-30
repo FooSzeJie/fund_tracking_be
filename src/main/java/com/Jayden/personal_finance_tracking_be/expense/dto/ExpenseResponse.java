@@ -1,5 +1,6 @@
 package com.Jayden.personal_finance_tracking_be.expense.dto;
 
+import com.Jayden.personal_finance_tracking_be.expense.entity.ExpenseSplitMode;
 import com.Jayden.personal_finance_tracking_be.expense.entity.UsageMode;
 import com.Jayden.personal_finance_tracking_be.group.dto.GroupSplitResponse;
 import java.math.BigDecimal;
@@ -26,6 +27,7 @@ public record ExpenseResponse(
         LocalDate expenseDate,
         String title,
         String note,
+        ExpenseSplitMode splitMode,
         List<GroupSplitResponse> splits,
         Instant createdAt,
         Instant updatedAt

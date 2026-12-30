@@ -13,6 +13,8 @@ public record GroupSummaryResponse(
         String currency,
         BigDecimal budgetAmount,
         BigDecimal totalSpent,
+        BigDecimal sharedSpent,
+        BigDecimal selfPaySpent,
         BigDecimal remainingAmount,
         BigDecimal percentUsed,
         boolean isOverBudget,

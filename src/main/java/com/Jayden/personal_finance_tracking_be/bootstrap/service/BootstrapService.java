@@ -14,7 +14,9 @@ import com.Jayden.personal_finance_tracking_be.fixedexpense.dto.FixedExpenseResp
 import com.Jayden.personal_finance_tracking_be.fixedexpense.service.FixedExpenseService;
 import com.Jayden.personal_finance_tracking_be.group.dto.GroupResponse;
 import com.Jayden.personal_finance_tracking_be.group.dto.GroupSettlementResponse;
+import com.Jayden.personal_finance_tracking_be.group.entity.GroupExpenseSplit;
 import com.Jayden.personal_finance_tracking_be.group.entity.GroupMode;
+import com.Jayden.personal_finance_tracking_be.group.repository.GroupExpenseSplitRepository;
 import com.Jayden.personal_finance_tracking_be.group.service.GroupService;
 import com.Jayden.personal_finance_tracking_be.income.dto.IncomeResponse;
 import com.Jayden.personal_finance_tracking_be.income.service.IncomeService;
@@ -28,6 +30,8 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +50,7 @@ public class BootstrapService {
     private final CategoryService categoryService;
     private final PaymentMethodService paymentMethodService;
     private final GroupService groupService;
+    private final GroupExpenseSplitRepository groupExpenseSplitRepository;
     private final ExpenseRepository expenseRepository;
     private final ExpenseMapper expenseMapper;
     private final MonthlyRevenueService monthlyRevenueService;
@@ -83,11 +88,23 @@ public class BootstrapService {
                 .map(GroupResponse::id)
                 .toList();
 
+        Map<UUID, List<GroupExpenseSplit>> splitsByExpenseId = new HashMap<>();
+        if (!groupIdsWithSpending.isEmpty()) {
+            for (GroupExpenseSplit split : groupExpenseSplitRepository.findByExpenseGroupIdIn(groupIdsWithSpending)) {
+                splitsByExpenseId
+                        .computeIfAbsent(split.getExpense().getId(), ignored -> new ArrayList<>())
+                        .add(split);
+            }
+        }
+
         List<ExpenseResponse> groupExpenses = groupIdsWithSpending.isEmpty()
                 ? List.of()
                 : expenseRepository.findAllGroupExpensesByGroupIdsWithDetails(groupIdsWithSpending)
                         .stream()
-                        .map(expense -> expenseMapper.toResponse(expense, List.of()))
+                        .map(expense -> expenseMapper.toResponse(
+                                expense,
+                                splitsByExpenseId.getOrDefault(expense.getId(), List.of())
+                        ))
                         .toList();
 
         Map<UUID, GroupSettlementResponse> settlements = new LinkedHashMap<>();

@@ -1,0 +1,2 @@
+ALTER TABLE expenses
+    ADD COLUMN split_mode VARCHAR(20) NOT NULL DEFAULT 'SHARED';

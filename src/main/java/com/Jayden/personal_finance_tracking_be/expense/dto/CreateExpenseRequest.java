@@ -1,5 +1,6 @@
 package com.Jayden.personal_finance_tracking_be.expense.dto;
 
+import com.Jayden.personal_finance_tracking_be.expense.entity.ExpenseSplitMode;
 import com.Jayden.personal_finance_tracking_be.expense.entity.UsageMode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
@@ -44,6 +45,8 @@ public record CreateExpenseRequest(
 
         @Size(max = 500, message = "note must not exceed 500 characters")
         String note,
+
+        ExpenseSplitMode splitMode,
 
         @Valid
         List<ExpenseSplitRequest> splits

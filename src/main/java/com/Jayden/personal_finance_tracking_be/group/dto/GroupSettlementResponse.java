@@ -8,6 +8,8 @@ public record GroupSettlementResponse(
         UUID groupId,
         String currency,
         BigDecimal totalGroupSpending,
+        BigDecimal sharedSpending,
+        BigDecimal selfPaySpending,
         List<MemberBalance> memberBalances,
         List<SettlementTransfer> transfers
 ) {

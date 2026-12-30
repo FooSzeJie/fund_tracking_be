@@ -55,6 +55,11 @@ public class Expense {
     @Builder.Default
     private UsageMode usageMode = UsageMode.DAILY;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "split_mode", nullable = false, length = 20)
+    @Builder.Default
+    private ExpenseSplitMode splitMode = ExpenseSplitMode.SHARED;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "group_id")
     private FinanceGroup group;
