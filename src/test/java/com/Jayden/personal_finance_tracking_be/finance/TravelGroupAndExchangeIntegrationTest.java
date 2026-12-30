@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -438,6 +439,173 @@ class TravelGroupAndExchangeIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.homeCurrency").value("MYR"));
+    }
+
+    @Test
+    void sharedGroup_selfPayAndSelectedMemberSplitsComputeAccurateSettlementsAndSummary() throws Exception {
+        JsonNode alice = registerUser("alice@example.com", "Alice", "MYR");
+        JsonNode bob = registerUser("bob@example.com", "Bob", "MYR");
+        JsonNode charlie = registerUser("charlie@example.com", "Charlie", "MYR");
+
+        String aliceToken = alice.get("accessToken").asString();
+        String bobToken = bob.get("accessToken").asString();
+        String charlieToken = charlie.get("accessToken").asString();
+        String aliceId = alice.get("user").get("id").asString();
+        String bobId = bob.get("user").get("id").asString();
+        String charlieId = charlie.get("user").get("id").asString();
+
+        String fnbId = findSystemCategoryId("Food & Beverage");
+        String itemId = findSystemCategoryId("Item");
+        String cardId = findSystemPaymentMethodId("Credit Card");
+
+        MvcResult createRes = mockMvc.perform(post("/api/v1/groups")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Penang Roadtrip",
+                                "mode", "SHARED",
+                                "currency", "MYR",
+                                "budgetAmount", 1000.00
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode grp = objectMapper.readTree(createRes.getResponse().getContentAsString());
+        String groupId = grp.get("id").asString();
+        String inviteCode = grp.get("inviteCode").asString();
+
+        mockMvc.perform(post("/api/v1/groups/join")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("inviteCode", inviteCode))))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/groups/join")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + charlieToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("inviteCode", inviteCode))))
+                .andExpect(status().isOk());
+
+        // 1. SELF pay cannot be combined with explicit splits (400)
+        mockMvc.perform(post("/api/v1/expenses")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "usageMode", "GROUP",
+                                "groupId", groupId,
+                                "categoryId", itemId,
+                                "paymentMethodId", cardId,
+                                "amount", 50.00,
+                                "currency", "MYR",
+                                "expenseDate", "2026-12-30",
+                                "title", "Invalid self split",
+                                "splitMode", "SELF",
+                                "splits", List.of(Map.of("userId", aliceId, "shareAmount", 50.00))
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        // 2. Alice records MYR 60.00 SELF pay souvenir (counts in totalSpent, $0 owed by Bob/Charlie)
+        mockMvc.perform(post("/api/v1/expenses")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "usageMode", "GROUP",
+                                "groupId", groupId,
+                                "categoryId", itemId,
+                                "paymentMethodId", cardId,
+                                "amount", 60.00,
+                                "currency", "MYR",
+                                "expenseDate", "2026-12-30",
+                                "title", "Personal souvenir",
+                                "splitMode", "SELF"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.splitMode").value("SELF"))
+                .andExpect(jsonPath("$.splits", hasSize(0)));
+
+        // 3. Alice records MYR 100.00 SHARED dinner split between Alice & Bob only (Charlie excluded -> 50 each)
+        MvcResult sharedExpRes = mockMvc.perform(post("/api/v1/expenses")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "usageMode", "GROUP",
+                                "groupId", groupId,
+                                "categoryId", fnbId,
+                                "paymentMethodId", cardId,
+                                "amount", 100.00,
+                                "currency", "MYR",
+                                "expenseDate", "2026-12-30",
+                                "title", "Seafood dinner",
+                                "splitMode", "SHARED",
+                                "splits", List.of(
+                                        Map.of("userId", aliceId, "shareAmount", 50.00),
+                                        Map.of("userId", bobId, "shareAmount", 50.00)
+                                )
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.splitMode").value("SHARED"))
+                .andExpect(jsonPath("$.splits", hasSize(2)))
+                .andReturn();
+        String sharedExpenseId = objectMapper.readTree(sharedExpRes.getResponse().getContentAsString())
+                .get("id").asString();
+
+        // Summary: totalSpent = 160.00 (sharedSpent = 100.00, selfPaySpent = 60.00)
+        mockMvc.perform(get("/api/v1/groups/" + groupId + "/summary")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalSpent").value(160.00))
+                .andExpect(jsonPath("$.sharedSpent").value(100.00))
+                .andExpect(jsonPath("$.selfPaySpent").value(60.00));
+
+        // Settlements:
+        // Alice paid 160, share = 60 (self) + 50 (shared) = 110 -> net +50
+        // Bob paid 0, share = 50 -> net -50
+        // Charlie paid 0, share = 0 -> net 0
+        // Only transfer: Bob -> Alice 50.00
+        mockMvc.perform(get("/api/v1/groups/" + groupId + "/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalGroupSpending").value(160.00))
+                .andExpect(jsonPath("$.sharedSpending").value(100.00))
+                .andExpect(jsonPath("$.selfPaySpending").value(60.00))
+                .andExpect(jsonPath("$.transfers", hasSize(1)))
+                .andExpect(jsonPath("$.transfers[0].fromUserId").value(bobId))
+                .andExpect(jsonPath("$.transfers[0].toUserId").value(aliceId))
+                .andExpect(jsonPath("$.transfers[0].amount").value(50.00));
+
+        // Bootstrap includes splitMode and splits for group expenses
+        mockMvc.perform(get("/api/v1/bootstrap")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.groupExpenses", hasSize(2)))
+                .andExpect(jsonPath("$.groupSettlements['" + groupId + "'].sharedSpending").value(100.00))
+                .andExpect(jsonPath("$.groupSettlements['" + groupId + "'].selfPaySpending").value(60.00));
+
+        // 4. Switching the MYR 100 dinner to SELF clears splits and removes Bob's debt completely
+        mockMvc.perform(put("/api/v1/expenses/" + sharedExpenseId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "usageMode", "GROUP",
+                                "groupId", groupId,
+                                "categoryId", fnbId,
+                                "paymentMethodId", cardId,
+                                "amount", 100.00,
+                                "currency", "MYR",
+                                "expenseDate", "2026-12-30",
+                                "title", "Seafood dinner",
+                                "splitMode", "SELF"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.splitMode").value("SELF"))
+                .andExpect(jsonPath("$.splits", hasSize(0)));
+
+        mockMvc.perform(get("/api/v1/groups/" + groupId + "/settlements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sharedSpending").value(0.00))
+                .andExpect(jsonPath("$.selfPaySpending").value(160.00))
+                .andExpect(jsonPath("$.transfers", hasSize(0)));
+
+        assertThat(charlieId).isNotBlank();
     }
 
     private JsonNode registerUser(String email, String displayName, String baseCurrency) throws Exception {
